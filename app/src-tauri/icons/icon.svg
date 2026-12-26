@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fbfdf9"/>
+      <stop offset="1" stop-color="#e8ede6"/>
+    </linearGradient>
+    <linearGradient id="lime" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#d8f992"/>
+      <stop offset="1" stop-color="#b7e456"/>
+    </linearGradient>
+    <linearGradient id="orange" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffc75f"/>
+      <stop offset="1" stop-color="#e79e20"/>
+    </linearGradient>
+    <linearGradient id="ink" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#363d36"/>
+      <stop offset="1" stop-color="#121612"/>
+    </linearGradient>
+    <filter id="tileShadow" x="-20%" y="-20%" width="140%" height="150%">
+      <feDropShadow dx="0" dy="14" stdDeviation="15" flood-color="#121c0f" flood-opacity="0.35"/>
+    </filter>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#tile)" stroke="#121c0f" stroke-opacity="0.16" stroke-width="2"/>
+  <g filter="url(#tileShadow)">
+    <rect x="224" y="224" width="268" height="268" rx="54" fill="url(#lime)" stroke="#000" stroke-opacity="0.09"/>
+    <rect x="532" y="224" width="268" height="268" rx="54" fill="url(#orange)" stroke="#000" stroke-opacity="0.09"/>
+    <rect x="224" y="532" width="268" height="268" rx="54" fill="url(#ink)" stroke="#000" stroke-opacity="0.09"/>
+    <rect x="532" y="532" width="268" height="268" rx="54" fill="url(#lime)" stroke="#000" stroke-opacity="0.09"/>
+  </g>
+</svg>

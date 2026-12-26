@@ -1,0 +1,121 @@
+:root {
+  color-scheme: light;
+  --bg: #f4f5f3;
+  --side: #eff1ee;
+  --surface: #ffffff;
+  --panel: #f2f4f1;
+  --panel-2: #e9ece7;
+  --line: #e2e6e0;
+  --line-strong: #ccd3ca;
+  --ink: #1b1f1b;
+  --ink-2: #3a413a;
+  --muted: #6d756d;
+  --faint: #788078;
+  --accent: #c4ee6a;
+  --accent-hover: #b7e257;
+  --accent-ink: #17210e;
+  --accent-text: #3d7a2f;
+  --accent-soft: #eef8d9;
+  --danger: #bf452e;
+  --danger-soft: #fdeeea;
+  --warn: #946616;
+  --warn-soft: #fbf1d8;
+  --shadow: 0 1px 2px rgba(20, 30, 15, 0.05), 0 8px 24px rgba(20, 30, 15, 0.04);
+}
+
+* { box-sizing: border-box; }
+html, body, #app { height: 100%; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font: 14px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+button, input, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+button:disabled { cursor: default; }
+img { image-rendering: pixelated; }
+::selection { background: var(--accent); color: var(--accent-ink); }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, "SF Mono", monospace; }
+:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+
+.studio {
+  max-width: 840px;
+  margin: 0 auto;
+  padding: 24px 32px 48px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.page-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.page-head h1 { margin: 0 0 3px; font-size: 22px; line-height: 1.2; font-weight: 700; letter-spacing: -0.015em; }
+.page-head p { margin: 0; color: var(--muted); font-size: 12.5px; }
+.step { display: flex; flex-direction: column; gap: 8px; }
+.step-label { display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 650; color: var(--ink-2); }
+.idx {
+  font-family: ui-monospace, SFMono-Regular, Menlo, "SF Mono", monospace;
+  font-size: 10.5px;
+  color: var(--muted);
+  background: var(--panel);
+  border-radius: 5px;
+  padding: 2px 5px;
+  letter-spacing: 0.04em;
+}
+.primary {
+  border: 0;
+  background: var(--accent);
+  color: var(--accent-ink);
+  border-radius: 10px;
+  height: 36px;
+  padding: 0 15px;
+  font-weight: 650;
+  font-size: 13px;
+  white-space: nowrap;
+  transition: background 0.14s ease, transform 0.08s ease;
+}
+.primary:hover:not(:disabled) { background: var(--accent-hover); }
+.primary:active:not(:disabled) { transform: translateY(1px); }
+.primary:disabled { opacity: 0.45; }
+.link { border: 0; background: none; padding: 0; color: var(--accent-text); font-size: 12px; font-weight: 550; }
+.link:hover { text-decoration: underline; }
+.ghost {
+  border: 1px solid var(--line);
+  background: var(--surface);
+  border-radius: 8px;
+  height: 30px;
+  padding: 0 11px;
+  font-size: 12px;
+  color: var(--ink-2);
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+.ghost:hover:not(:disabled) { background: var(--panel); border-color: var(--line-strong); }
+.ghost:disabled { opacity: 0.5; }
+.empty-line { background: var(--panel); border-radius: 12px; padding: 14px 16px; color: var(--muted); font-size: 12.5px; text-wrap: pretty; }
+.alert { background: var(--danger-soft); color: var(--danger); border-radius: 10px; padding: 9px 12px; font-size: 12.5px; }
+.alert.quiet { background: var(--panel); color: var(--muted); }
+
+
+.icon-btn {
+  width: 30px;
+  height: 30px;
+  flex: 0 0 auto;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink-2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+.icon-btn svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.icon-btn:hover:not(:disabled) { background: var(--panel); border-color: var(--line-strong); color: var(--ink); }
+.icon-btn:disabled { opacity: 0.45; }
+.icon-btn.danger:hover:not(:disabled) { background: var(--danger-soft); border-color: #e6b8ae; color: var(--danger); }
+
+@media (max-width: 720px) {
+  .studio { padding: 22px 18px 40px; gap: 18px; }
+}

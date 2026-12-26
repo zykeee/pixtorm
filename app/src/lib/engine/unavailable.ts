@@ -1,0 +1,38 @@
+import type { Candidate, EngineStatus, RenderResult } from '../types';
+import type { AnimateRequest, EngineClient, EventHandler, GenerateSpritesRequest } from './types';
+
+const MESSAGE = 'The real engine worker only runs inside the desktop app. Start it with `pnpm tauri dev` (or the packaged app).';
+
+/** Shown when the UI is opened in a plain browser: there is no mock backend. */
+export class UnavailableEngine implements EngineClient {
+  readonly kind = 'worker' as const;
+
+  status(): Promise<EngineStatus> {
+    return Promise.resolve({
+      connected: false,
+      kind: 'worker',
+      label: 'Pixtorm Engine · desktop only',
+      version: '',
+      protocol: 'JSON-RPC 2.0 / line-delimited stdio',
+      transport: 'Tauri stdio worker',
+      models: [],
+      notes: 'Open the desktop app to start the real Rust + Python engine worker.',
+    });
+  }
+
+  private fail<T>(_onEvent?: EventHandler): Promise<T> {
+    return Promise.reject(new Error(MESSAGE));
+  }
+
+  generateSprites(_req: GenerateSpritesRequest, onEvent?: EventHandler): Promise<Candidate[]> {
+    return this.fail(onEvent);
+  }
+
+  animate(_req: AnimateRequest, onEvent?: EventHandler): Promise<RenderResult> {
+    return this.fail(onEvent);
+  }
+
+  cancel(_jobId: string): Promise<boolean> {
+    return Promise.resolve(false);
+  }
+}

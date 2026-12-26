@@ -1,0 +1,10 @@
+[package]
+name = "pixtorm-engine"
+version = "0.1.0"
+description = "Pixtorm local stdio engine worker"
+authors = ["Pixtorm"]
+license = "MIT"
+edition = "2021"
+
+[dependencies]
+serde_json = "1"
