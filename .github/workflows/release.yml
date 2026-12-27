@@ -12,6 +12,10 @@ jobs:
   macos:
     name: Build macOS app
     runs-on: macos-latest
+    env:
+      # Ad-hoc signing keeps the .app bundle valid on download. Replace with a
+      # Developer ID identity + notarization secrets for a fully trusted build.
+      APPLE_SIGNING_IDENTITY: "-"
     steps:
       - uses: actions/checkout@v4
 
@@ -40,6 +44,16 @@ jobs:
       - name: Build Tauri app
         working-directory: app
         run: pnpm tauri build
+
+      - name: Verify app bundle and signature
+        run: |
+          set -euo pipefail
+          APP="app/src-tauri/target/release/bundle/macos/Pixtorm.app"
+          test -x "$APP/Contents/Resources/engine/pixtorm-engine"
+          test -f "$APP/Contents/Resources/engine/py/solstice_sidecar.py"
+          test -f "$APP/Contents/Resources/engine/py/model_manager.py"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          codesign -dv --verbose=2 "$APP" 2>&1 | grep -q "Info.plist entries="
 
       - name: Package release artifacts
         run: |

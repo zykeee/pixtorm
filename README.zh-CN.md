@@ -95,7 +95,7 @@ cd app/src-tauri && cargo test --lib engine::worker::tests::real_solstice_end_to
 
 ## 发布（GitHub Release）
 
-推送 `v*` tag 会触发 [`.github/workflows/release.yml`](./.github/workflows/release.yml)：构建 `pixtorm-engine`，与 Python sidecars 一起打包进 macOS Tauri 应用，并创建一个 **draft GitHub Release**，附带 `.dmg`、`.app.zip` 和 `SHA256SUMS.txt`。当前构建未做签名。打包后的应用仍需要本地 Python 环境（`~/.pixtorm/.venv-sprite`、`$HOME/ComfyUI/.venv` 或 `PIXTORM_*_PYTHON`）；模型权重不会进入 Release。
+推送 `v*` tag 会触发 [`.github/workflows/release.yml`](./.github/workflows/release.yml)：构建 `pixtorm-engine`，与 Python sidecars 一起打包进 macOS Tauri 应用，校验应用 bundle 签名与资源完整性，并创建一个 **draft GitHub Release**，附带 `.dmg`、`.app.zip` 和 `SHA256SUMS.txt`。当前构建使用 **ad-hoc 签名且未公证**：首次打开可能被 macOS Gatekeeper 拦截，请右键选择“打开”，或执行 `xattr -dr com.apple.quarantine /Applications/Pixtorm.app`。打包后的应用仍需要本地 Python 环境（`~/.pixtorm/.venv-sprite`、`$HOME/ComfyUI/.venv` 或 `PIXTORM_*_PYTHON`）；模型权重不会进入 Release。
 
 ## 许可证
 

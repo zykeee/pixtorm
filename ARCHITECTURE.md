@@ -229,7 +229,7 @@ Data lives in `~/.pixtorm/models/{sprite,text}` with `active.json` storing `{ ca
 - `models.rs` resolves `model_manager.py` from the repo checkout first, then the bundled engine resources.
 - Python interpreter discovery also checks `~/.pixtorm/.venv-sprite/bin/python` for packaged users.
 
-Pushing a `v*` tag runs `.github/workflows/release.yml`: builds `pixtorm-engine`, builds the macOS Tauri app (unsigned), packages `.dmg`/`.app.zip` + `SHA256SUMS.txt`, and creates a draft GitHub Release. Model weights and any Python runtime are not bundled.
+Pushing a `v*` tag runs `.github/workflows/release.yml`: builds `pixtorm-engine`, builds the macOS Tauri app ad-hoc signed (`APPLE_SIGNING_IDENTITY=-`), verifies `codesign --verify --deep --strict` plus bundled engine/sidecar resources, packages `.dmg`/`.app.zip` + `SHA256SUMS.txt`, and creates a draft GitHub Release. The build is not notarized; model weights and any Python runtime are not bundled.
 
 ## 5. Engine Worker and Python Sidecars
 
