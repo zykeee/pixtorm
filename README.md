@@ -96,7 +96,7 @@ Issues and pull requests are welcome. See [`CONTRIBUTING.md`](./CONTRIBUTING.md)
 
 ## Releases
 
-Pushing a `v*` tag triggers [`.github/workflows/release.yml`](./.github/workflows/release.yml), which builds `pixtorm-engine`, bundles it with the Python sidecars into the macOS Tauri app, verifies the app bundle signature and resources, and creates a **draft GitHub Release** with `.dmg`, `.app.zip`, and `SHA256SUMS.txt`. The build is **ad-hoc signed and not notarized**: on first launch macOS Gatekeeper may block it — right-click the app and choose **Open**, or run `xattr -dr com.apple.quarantine /Applications/Pixtorm.app`. The packaged app still needs a local Python environment (`~/.pixtorm/.venv-sprite`, `$HOME/ComfyUI/.venv`, or `PIXTORM_*_PYTHON`); model weights are never included in releases.
+Pushing a `v*` tag triggers [`.github/workflows/release.yml`](./.github/workflows/release.yml), which builds `pixtorm-engine`, bundles it with the Python sidecars into the macOS Tauri app, verifies the app bundle signature and resources, and creates a **draft GitHub Release** with `.dmg`, `.app.zip`, and `SHA256SUMS.txt`. The build is **ad-hoc signed and not notarized**. On macOS 15/26, the Gatekeeper alert has no in-dialog bypass: drag the app to Applications, try to open it once, then go to **System Settings → Privacy & Security → Open Anyway** (available for about an hour after the attempt), or run `xattr -dr com.apple.quarantine /Applications/Pixtorm.app`. A fully warning-free build requires an Apple Developer ID certificate and notarization. The packaged app still needs a local Python environment (`~/.pixtorm/.venv-sprite`, `$HOME/ComfyUI/.venv`, or `PIXTORM_*_PYTHON`); model weights are never included in releases.
 
 ## License
 
