@@ -193,6 +193,142 @@ def infer_category_view(prompt: str) -> tuple[str, str]:
     return category, view
 
 
+def _safe_id(raw, fallback: str = "asset") -> str:
+    import re
+    slug = re.sub(r"[^a-z0-9]+", "-", str(raw or "").strip().lower()).strip("-")
+    return slug[:40] or fallback
+
+
+def _pack_progress(emit, stage: str, percent: int, message: str, asset_id: str | None = None,
+                   status: str | None = None) -> None:
+    payload = {"stage": stage, "percent": percent, "message": message}
+    if asset_id:
+        payload["asset_id"] = asset_id
+    if status:
+        payload["asset_status"] = status
+    emit(payload)
+
+
+def handle_pack_generate(params: dict, emit) -> dict:
+    """Sprite Canvas fallback for pack generation (sequential; Solstice is the batched path)."""
+    from PIL import Image
+
+    raw_assets = params.get("assets")
+    if not isinstance(raw_assets, list) or not raw_assets:
+        raise ValueError("assets required")
+    assets: list[dict] = []
+    seen: set[str] = set()
+    for raw in raw_assets[:32]:
+        if not isinstance(raw, dict):
+            continue
+        prompt = str(raw.get("prompt") or "").strip()
+        if not prompt:
+            continue
+        asset_id = _safe_id(raw.get("id"), f"asset-{len(assets) + 1}")
+        base_id = asset_id
+        suffix = 2
+        while asset_id in seen:
+            asset_id = f"{base_id}-{suffix}"
+            suffix += 1
+        seen.add(asset_id)
+        category, view = infer_category_view(prompt)
+        explicit_cat = str(raw.get("category") or "").strip().lower()
+        explicit_view = str(raw.get("view") or "").strip().lower()
+        if explicit_cat in ("character", "item", "scene", "background"):
+            category = explicit_cat
+        if explicit_view in ("front", "side", "back", "top-down", "side-scroll"):
+            view = explicit_view
+        assets.append({"id": asset_id, "prompt": prompt, "category": category, "view": view})
+    if not assets:
+        raise ValueError("assets required")
+    n = max(1, min(8, int(params.get("n") or 4)))
+    seed = int(params.get("seed") or 0)
+    out_raw = str(params.get("out_dir") or "").strip()
+    if not out_raw:
+        raise ValueError("out_dir is required")
+    out_dir = Path(out_raw).expanduser()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    prefix = _safe_id(params.get("id_prefix"), "pack")
+
+    t0 = time.time()
+    emit({"stage": "Loading model", "percent": 2, "message": "Sprite Canvas v3"})
+    pipeline = load_pipeline(params.get("model_dir"), params.get("text_dir"))
+    results = []
+    total = len(assets)
+    for index, asset in enumerate(assets):
+        base_pct = 5 + int(88 * index / max(1, total))
+        _pack_progress(emit, "Generating pack", base_pct, asset["id"], asset["id"], "generating")
+        try:
+            item_seed = seed + index * n
+            last_step_pct = -100
+
+            def on_progress(fraction: float, _asset_id: str = asset["id"]) -> None:
+                nonlocal last_step_pct
+                if fraction < 1.0 and fraction * 100 < last_step_pct + 4:
+                    return
+                pct = base_pct + int(88 / max(1, total) * max(0.0, min(1.0, fraction)))
+                last_step_pct = fraction * 100
+                _pack_progress(emit, "Generating pack", min(94, pct), _asset_id, _asset_id, "generating")
+
+            gen = pipeline.generate(asset["prompt"], n=n, size=32, seed=item_seed, progress=on_progress)
+            candidates = []
+            for cand_index, sprite in enumerate(gen.sprites):
+                sprite_id = f"{prefix}-{index + 1:02d}-{cand_index:02d}"
+                png_path = out_dir / f"{sprite_id}.png"
+                Image.fromarray(sprite, "RGBA").save(png_path)
+                cand_seed = item_seed + cand_index
+                (out_dir / f"{sprite_id}.json").write_text(
+                    json.dumps({
+                        "id": sprite_id,
+                        "prompt": asset["prompt"],
+                        "seed": cand_seed,
+                        "index": cand_index,
+                        "width": 32,
+                        "height": 32,
+                        "model": "pixelsprite-canvas-v3",
+                        "category": asset["category"],
+                        "view": asset["view"],
+                        "asset_id": asset["id"],
+                    }, ensure_ascii=False),
+                    encoding="utf-8",
+                )
+                candidates.append({
+                    "id": sprite_id,
+                    "index": cand_index,
+                    "seed": cand_seed,
+                    "path": str(png_path),
+                    "width": 32,
+                    "height": 32,
+                    "category": asset["category"],
+                    "view": asset["view"],
+                })
+            results.append({"id": asset["id"], "status": "done", "candidates": candidates, "error": None})
+            _pack_progress(emit, "Generating pack", min(96, base_pct + int(88 / max(1, total))),
+                           asset["id"], asset["id"], "done")
+        except Exception as exc:  # noqa: BLE001 - keep partial pack results
+            results.append({
+                "id": asset["id"],
+                "status": "error",
+                "candidates": [],
+                "error": f"{type(exc).__name__}: {exc}",
+            })
+            _pack_progress(emit, "Generating pack", base_pct, asset["id"], asset["id"], "error")
+    elapsed_ms = (time.time() - t0) * 1000.0
+    print(
+        f"[sprite-sidecar] generated pack {len(assets)} assets x {n} in {elapsed_ms:.0f}ms (sequential)",
+        file=sys.stderr, flush=True,
+    )
+    return {
+        "assets": results,
+        "model": "pixelsprite-canvas-v3",
+        "timing_ms": round(elapsed_ms, 1),
+        "parallel": False,
+        "batch_size": 1,
+        "batches": len(assets),
+        "candidates_per_asset": n,
+    }
+
+
 def handle_sprite_generate(params: dict, emit) -> dict:
     from PIL import Image
 
@@ -284,6 +420,8 @@ def handle_sprite_generate(params: dict, emit) -> dict:
 def handle(method: str, params: dict, emit):
     if method == "sprite.generate":
         return handle_sprite_generate(params, emit)
+    if method == "pack.generate":
+        return handle_pack_generate(params, emit)
     if method == "ping":
         return {"ok": True, "device": _device, "loaded": _pipeline is not None}
     raise ValueError(f"unknown method: {method}")

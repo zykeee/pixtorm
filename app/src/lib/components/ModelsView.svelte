@@ -111,15 +111,18 @@
 
   function categoryTitle(id: string): string {
     if (id === 'sprite') return t('models.cat.sprite');
+    if (id === 'planner') return t('models.cat.planner');
     return id;
   }
   function categoryDesc(id: string): string {
     if (id === 'sprite') return t('models.cat.spriteDesc');
+    if (id === 'planner') return t('models.cat.plannerDesc');
     return '';
   }
   function modelDesc(id: string): string {
     if (id === 'solstice-62m-pixel-art') return t('models.model.solstice.desc');
     if (id === 'pixelsprite-canvas-v3') return t('models.model.v3.desc');
+    if (id === 'qwen3-4b-instruct-2507-4bit') return t('models.model.planner.desc');
     return '';
   }
   function toggleDetail(key: string): void {

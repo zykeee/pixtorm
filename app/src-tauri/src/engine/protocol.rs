@@ -51,6 +51,10 @@ pub struct EngineEvent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub result: Option<Value>,
@@ -69,6 +73,8 @@ impl EngineEvent {
             stage: Some(stage.to_string()),
             percent: Some(percent),
             message: message.map(|s| s.to_string()),
+            asset_id: None,
+            status: None,
             error: None,
             result: None,
         }
@@ -81,6 +87,8 @@ impl EngineEvent {
             stage: None,
             percent: None,
             message: None,
+            asset_id: None,
+            status: None,
             error: None,
             result,
         }
@@ -93,6 +101,8 @@ impl EngineEvent {
             stage: None,
             percent: None,
             message: None,
+            asset_id: None,
+            status: None,
             error: Some(error.to_string()),
             result: None,
         }
@@ -102,5 +112,48 @@ impl EngineEvent {
 /// Canonical method names on the worker side.
 pub const METHOD_STATUS: &str = "engine.status";
 pub const METHOD_SPRITE_GENERATE: &str = "sprite.generate";
+pub const METHOD_PACK_PLAN: &str = "pack.plan";
+pub const METHOD_PACK_GENERATE: &str = "pack.generate";
 pub const METHOD_ANIMATE: &str = "solstice.animate";
+pub const METHOD_TURNAROUND: &str = "solstice.turnaround";
+pub const METHOD_EXPRESSION: &str = "solstice.expression";
+pub const METHOD_MOTION_PLAN: &str = "motion.plan";
+pub const METHOD_COPYANIM_ANIMATE: &str = "copyanim.animate";
 pub const METHOD_JOB_CANCEL: &str = "job.cancel";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn progress_event_roundtrips_optional_pack_asset_fields() {
+        let raw = json!({
+            "event": "job.progress",
+            "job_id": "p1",
+            "stage": "Generating pack",
+            "percent": 18,
+            "message": "ranger done",
+            "asset_id": "ranger",
+            "status": "done"
+        });
+        let event: EngineEvent = serde_json::from_value(raw).unwrap();
+        assert_eq!(event.asset_id.as_deref(), Some("ranger"));
+        assert_eq!(event.status.as_deref(), Some("done"));
+        let out = serde_json::to_value(&event).unwrap();
+        assert_eq!(out["asset_id"], "ranger");
+        assert_eq!(out["status"], "done");
+
+        let legacy = json!({
+            "event": "job.progress",
+            "job_id": "p1",
+            "stage": "Generating motion",
+            "percent": 42
+        });
+        let legacy_event: EngineEvent = serde_json::from_value(legacy).unwrap();
+        assert!(legacy_event.asset_id.is_none());
+        assert!(legacy_event.status.is_none());
+        let out = serde_json::to_value(&legacy_event).unwrap();
+        assert!(out.get("asset_id").is_none());
+    }
+}

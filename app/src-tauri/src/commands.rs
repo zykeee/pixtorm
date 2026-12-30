@@ -5,7 +5,10 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::engine::{EngineClient, EngineEvent, EngineStatus};
 use crate::models::{self, ModelCategory};
-use crate::storage::{ObjectRow, SaveExportPayload, SaveExportResult, Storage, StoragePaths};
+use crate::storage::{
+    ObjectRow, PackRow, SaveExportPayload, SaveExportResult, SavePackPayload, SavePackResult,
+    Storage, StoragePaths, UpdateObjectSourcePayload,
+};
 
 pub struct AppState {
     pub storage: Storage,
@@ -97,6 +100,27 @@ pub fn save_export(
     payload: SaveExportPayload,
 ) -> Result<SaveExportResult, String> {
     state.storage.save_export(payload)
+}
+
+#[tauri::command]
+pub fn save_pack(
+    state: State<'_, AppState>,
+    payload: SavePackPayload,
+) -> Result<SavePackResult, String> {
+    state.storage.save_pack(payload)
+}
+
+#[tauri::command]
+pub fn list_packs(state: State<'_, AppState>) -> Result<Vec<PackRow>, String> {
+    state.storage.list_packs()
+}
+
+#[tauri::command]
+pub fn update_object_source(
+    state: State<'_, AppState>,
+    payload: UpdateObjectSourcePayload,
+) -> Result<Vec<ObjectRow>, String> {
+    state.storage.update_object_source(payload)
 }
 
 #[tauri::command]

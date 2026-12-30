@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -59,6 +60,36 @@ pub struct ObjectMeta {
     pub updated_at: String,
     #[serde(default)]
     pub actions: Vec<ObjectAction>,
+    #[serde(default)]
+    pub pack_id: String,
+    #[serde(default)]
+    pub pack_name: String,
+    #[serde(default)]
+    pub pack_type: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PackMeta {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub world: String,
+    #[serde(default)]
+    pub created_at: String,
+    #[serde(default)]
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PackRow {
+    #[serde(flatten)]
+    pub meta: PackMeta,
+    pub dir: String,
+    pub object_count: u32,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -116,6 +147,65 @@ pub struct SaveExportResult {
     pub files: Vec<String>,
     pub saved_file: String,
     pub message: String,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct SavePackAssetPayload {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub pack_type: String,
+    #[serde(default)]
+    pub category: String,
+    #[serde(default)]
+    pub view: String,
+    #[serde(default)]
+    pub prompt: String,
+    #[serde(default)]
+    pub sprite_id: String,
+    #[serde(default)]
+    pub source_png_b64: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct SavePackPayload {
+    #[serde(default)]
+    pub pack_id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub world: String,
+    #[serde(default)]
+    pub created_at: String,
+    #[serde(default)]
+    pub assets: Vec<SavePackAssetPayload>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SavePackResult {
+    pub pack_id: String,
+    pub object_ids: Vec<String>,
+    pub dir: String,
+    pub count: usize,
+    pub message: String,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct UpdateObjectSourcePayload {
+    #[serde(default)]
+    pub object_id: String,
+    #[serde(default)]
+    pub prompt: Option<String>,
+    #[serde(default)]
+    pub view: Option<String>,
+    #[serde(default)]
+    pub sprite_id: Option<String>,
+    #[serde(default)]
+    pub source_png_b64: String,
 }
 
 const ARTIFACT_ORDER: [&str; 3] = ["strip.png", "sheet.json", "preview.gif"];
@@ -179,7 +269,7 @@ impl Storage {
 
     /// Same as `init`, with an explicit root (used by tests and future `--data-dir`).
     pub fn with_root(root: PathBuf) -> Result<Self, String> {
-        for sub in ["models", "cache", "assets/objects"] {
+        for sub in ["models", "cache", "assets/objects", "assets/packs"] {
             fs::create_dir_all(root.join(sub))
                 .map_err(|e| format!("Failed to create directory {}: {e}", root.join(sub).display()))?;
         }
@@ -195,6 +285,10 @@ impl Storage {
 
     fn objects_dir(&self) -> PathBuf {
         self.root.join("assets").join("objects")
+    }
+
+    fn packs_dir(&self) -> PathBuf {
+        self.root.join("assets").join("packs")
     }
 
     pub fn paths(&self) -> StoragePaths {
@@ -459,6 +553,9 @@ impl Storage {
             created_at: now.to_string(),
             updated_at: now.to_string(),
             actions: Vec::new(),
+            pack_id: String::new(),
+            pack_name: String::new(),
+            pack_type: String::new(),
         };
         self.write_object(&dir, &meta)?;
         Ok((dir, meta))
@@ -621,6 +718,268 @@ impl Storage {
         Ok(())
     }
 
+    fn write_pack(&self, pack_dir: &Path, meta: &PackMeta) -> Result<(), String> {
+        let body = serde_json::to_string_pretty(meta)
+            .map_err(|e| format!("Failed to serialize pack.json: {e}"))?;
+        let path = pack_dir.join("pack.json");
+        let tmp = pack_dir.join("pack.json.tmp");
+        fs::write(&tmp, format!("{body}\n"))
+            .map_err(|e| format!("Failed to write {}: {e}", tmp.display()))?;
+        fs::rename(&tmp, &path).map_err(|e| format!("Failed to update {}: {e}", path.display()))?;
+        Ok(())
+    }
+
+    fn read_pack(&self, pack_dir: &Path) -> Option<PackMeta> {
+        let raw = fs::read_to_string(pack_dir.join("pack.json")).ok()?;
+        serde_json::from_str::<PackMeta>(&raw).ok()
+    }
+
+    fn touch_pack(&self, pack_id: &str) {
+        let Ok(id) = validate_component(pack_id, "pack name") else { return };
+        let dir = self.packs_dir().join(id);
+        let Some(mut meta) = self.read_pack(&dir) else { return };
+        meta.updated_at = now_stamp();
+        let _ = self.write_pack(&dir, &meta);
+    }
+
+    /// Save accepted pack assets as object records plus one pack.json under `assets/packs/`.
+    pub fn save_pack(&self, payload: SavePackPayload) -> Result<SavePackResult, String> {
+        let name = payload.name.trim();
+        if name.is_empty() {
+            return Err("Pack name cannot be empty.".into());
+        }
+        if name.chars().count() > 100 {
+            return Err("Pack name must be at most 100 characters.".into());
+        }
+        if payload.assets.is_empty() {
+            return Err("Pack needs at least one asset.".into());
+        }
+        let now = if payload.created_at.trim().is_empty() {
+            now_stamp()
+        } else {
+            payload.created_at.trim().to_string()
+        };
+        let packs_root = self.packs_dir();
+        fs::create_dir_all(&packs_root)
+            .map_err(|e| format!("Failed to create {}: {e}", packs_root.display()))?;
+        let (pack_id, mut created_at, pack_dir) = if !payload.pack_id.trim().is_empty() {
+            let id = validate_component(payload.pack_id.trim(), "pack name")?.to_string();
+            let dir = packs_root.join(&id);
+            let existing = self.read_pack(&dir);
+            let created = existing
+                .as_ref()
+                .map(|m| m.created_at.clone())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| now.clone());
+            (id, created, dir)
+        } else {
+            let slug = slug_from_text(name, "pack");
+            let slug: String = slug.chars().take(32).collect();
+            let seed = format!("{name}|{}|{now}", payload.world.trim());
+            let base = format!("pack-{slug}-{}", hash_hex(seed.as_bytes(), 6));
+            let mut id = base.clone();
+            let mut suffix = 2;
+            while packs_root.join(&id).exists() {
+                id = format!("{base}-{suffix}");
+                suffix += 1;
+            }
+            (id.clone(), now.clone(), packs_root.join(&id))
+        };
+        if created_at.is_empty() {
+            created_at = now.clone();
+        }
+
+        // Validate every asset before writing anything so a bad payload leaves no partial pack.
+        let objects_root = self.objects_dir();
+        let mut prepared = Vec::new();
+        for (index, asset) in payload.assets.iter().enumerate() {
+            let source_b64 = asset.source_png_b64.as_deref().unwrap_or("").trim();
+            if source_b64.is_empty() {
+                return Err("source_png_b64 is required.".into());
+            }
+            let bytes = decode_b64(source_b64, "source_png_b64")?;
+            let pack_type = normalize_pack_type(&asset.pack_type).ok_or_else(|| {
+                format!("Invalid pack type: {}", asset.pack_type.trim())
+            })?;
+            let asset_name = if asset.name.trim().is_empty() {
+                asset.id.trim().to_string()
+            } else {
+                asset.name.trim().to_string()
+            };
+            if asset_name.is_empty() {
+                return Err("Asset name cannot be empty.".into());
+            }
+            let category = match asset.category.trim() {
+                "character" | "item" | "scene" | "background" => asset.category.trim().to_string(),
+                _ => pack_category_for(&pack_type).to_string(),
+            };
+            let view = asset.view.trim();
+            let view = if matches!(view, "front" | "side" | "back" | "top-down" | "side-scroll") {
+                view.to_string()
+            } else {
+                "front".to_string()
+            };
+            let asset_slug = slug_from_text(&asset_name, "asset");
+            let asset_slug: String = asset_slug.chars().take(24).collect();
+            let seed = format!("{pack_id}|{}|{asset_name}|{index}", asset.id.trim());
+            let base = format!("{pack_id}-{asset_slug}-{}", hash_hex(seed.as_bytes(), 4));
+            let mut object_id = base.clone();
+            let mut suffix = 2;
+            while objects_root.join(&object_id).exists() {
+                object_id = format!("{base}-{suffix}");
+                suffix += 1;
+            }
+            prepared.push((
+                object_id,
+                asset_name,
+                pack_type,
+                category,
+                view,
+                asset.prompt.trim().to_string(),
+                asset.sprite_id.trim().to_string(),
+                bytes,
+            ));
+        }
+
+        fs::create_dir_all(&pack_dir)
+            .map_err(|e| format!("Failed to create pack directory {}: {e}", pack_dir.display()))?;
+        let mut object_ids = Vec::with_capacity(prepared.len());
+        let pack_name = name.to_string();
+        for (object_id, asset_name, pack_type, category, view, prompt, sprite_id, bytes) in prepared {
+            let obj_dir = objects_root.join(&object_id);
+            fs::create_dir_all(&obj_dir)
+                .map_err(|e| format!("Failed to create object directory {}: {e}", obj_dir.display()))?;
+            fs::write(obj_dir.join("source.png"), &bytes)
+                .map_err(|e| format!("Failed to write source.png: {e}"))?;
+            let meta = ObjectMeta {
+                id: object_id.clone(),
+                name: asset_name,
+                prompt,
+                sprite_id,
+                category,
+                view,
+                created_at: created_at.clone(),
+                updated_at: now.clone(),
+                actions: Vec::new(),
+                pack_id: pack_id.clone(),
+                pack_name: pack_name.clone(),
+                pack_type,
+            };
+            self.write_object(&obj_dir, &meta)?;
+            object_ids.push(object_id);
+        }
+        let meta = PackMeta {
+            id: pack_id.clone(),
+            name: pack_name,
+            description: payload.description.trim().to_string(),
+            world: payload.world.trim().to_string(),
+            created_at,
+            updated_at: now,
+        };
+        self.write_pack(&pack_dir, &meta)?;
+        let count = object_ids.len();
+        Ok(SavePackResult {
+            pack_id,
+            object_ids,
+            dir: pack_dir.to_string_lossy().to_string(),
+            count,
+            message: format!("Saved pack {} ({count} assets)", meta.name),
+        })
+    }
+
+    pub fn list_packs(&self) -> Result<Vec<PackRow>, String> {
+        let packs_root = self.packs_dir();
+        if !packs_root.is_dir() {
+            return Ok(Vec::new());
+        }
+        let mut counts: HashMap<String, u32> = HashMap::new();
+        if let Ok(rd) = fs::read_dir(self.objects_dir()) {
+            for entry in rd.flatten() {
+                let dir = entry.path();
+                if !dir.is_dir() {
+                    continue;
+                }
+                if let Some(meta) = self.read_object(&dir) {
+                    if !meta.pack_id.is_empty() {
+                        *counts.entry(meta.pack_id).or_insert(0) += 1;
+                    }
+                }
+            }
+        }
+        let rd = fs::read_dir(&packs_root)
+            .map_err(|e| format!("Failed to read {}: {e}", packs_root.display()))?;
+        let mut rows = Vec::new();
+        for entry in rd.flatten() {
+            let dir = entry.path();
+            if !dir.is_dir() {
+                continue;
+            }
+            let Some(mut meta) = self.read_pack(&dir) else { continue };
+            if meta.id.is_empty() {
+                meta.id = entry.file_name().to_string_lossy().to_string();
+            }
+            if meta.name.is_empty() {
+                meta.name = meta.id.clone();
+            }
+            let object_count = counts.get(&meta.id).copied().unwrap_or(0);
+            rows.push(PackRow {
+                meta,
+                dir: dir.to_string_lossy().to_string(),
+                object_count,
+            });
+        }
+        rows.sort_by(|a, b| b.meta.updated_at.cmp(&a.meta.updated_at).then(a.meta.id.cmp(&b.meta.id)));
+        Ok(rows)
+    }
+
+    /// Replace a single object's source sprite (and optional prompt/view) for pack refinement.
+    /// Keeps the object id, name and pack membership untouched.
+    pub fn update_object_source(&self, payload: UpdateObjectSourcePayload) -> Result<Vec<ObjectRow>, String> {
+        let source_b64 = payload.source_png_b64.trim();
+        if source_b64.is_empty() {
+            return Err("source_png_b64 is required.".into());
+        }
+        let bytes = decode_b64(source_b64, "source_png_b64")?;
+        let object_id = payload.object_id.trim();
+        if object_id.is_empty() {
+            return Err("object_id is required.".into());
+        }
+        let objects_root = fs::canonicalize(self.objects_dir())
+            .map_err(|e| format!("Failed to resolve objects directory: {e}"))?;
+        let found = self.find_object(&objects_root, |meta, dir| {
+            meta.id == object_id
+                || dir.file_name().and_then(|entry| entry.to_str()) == Some(object_id)
+        });
+        let Some((dir, mut meta)) = found else {
+            return Err(format!("Object not found: {object_id}"));
+        };
+        let canonical = fs::canonicalize(&dir).map_err(|e| format!("Failed to resolve object: {e}"))?;
+        if !canonical.starts_with(&objects_root) || canonical == objects_root {
+            return Err("Only objects under ~/.pixtorm/assets/objects/ can be modified.".into());
+        }
+        if let Some(view) = payload.view.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+            if !matches!(view, "front" | "side" | "back" | "top-down" | "side-scroll") {
+                return Err("Invalid view.".into());
+            }
+            meta.view = view.to_string();
+        }
+        if let Some(prompt) = payload.prompt.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
+            meta.prompt = prompt.to_string();
+        }
+        if let Some(sprite_id) = payload.sprite_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            meta.sprite_id = sprite_id.to_string();
+        }
+        fs::write(canonical.join("source.png"), &bytes)
+            .map_err(|e| format!("Failed to write source.png: {e}"))?;
+        meta.updated_at = now_stamp();
+        let pack_id = meta.pack_id.clone();
+        self.write_object(&canonical, &meta)?;
+        if !pack_id.is_empty() {
+            self.touch_pack(&pack_id);
+        }
+        self.list_objects()
+    }
+
     /// Remove a whole object asset directory (all actions, source and previews).
     pub fn rename_object(&self, object_id: &str, name: &str) -> Result<Vec<ObjectRow>, String> {
         let new_name = name.trim();
@@ -651,7 +1010,11 @@ impl Storage {
         if !target.starts_with(&root) || target == root {
             return Err("Only objects under ~/.pixtorm/assets/objects/ can be cleared.".into());
         }
+        let pack_id = self.read_object(&target).map(|m| m.pack_id).unwrap_or_default();
         fs::remove_dir_all(&target).map_err(|e| format!("Failed to clear object {id}: {e}"))?;
+        if !pack_id.is_empty() {
+            self.touch_pack(&pack_id);
+        }
         self.list_objects()
     }
 
@@ -735,6 +1098,24 @@ impl Storage {
             .spawn()
             .map_err(|e| format!("Failed to open file manager: {e}"))?;
         Ok(true)
+    }
+}
+
+const PACK_TYPES: [&str; 15] = [
+    "character", "animal", "monster", "item", "weapon", "armor", "consumable", "prop", "plant",
+    "building", "background", "terrain", "effect", "vehicle", "icon",
+];
+
+fn normalize_pack_type(raw: &str) -> Option<String> {
+    let text = raw.trim().to_ascii_lowercase().replace(' ', "-").replace('_', "-");
+    PACK_TYPES.contains(&text.as_str()).then_some(text)
+}
+
+fn pack_category_for(pack_type: &str) -> &'static str {
+    match pack_type {
+        "character" | "animal" | "monster" => "character",
+        "building" | "background" | "terrain" => "scene",
+        _ => "item",
     }
 }
 
@@ -952,6 +1333,38 @@ mod tests {
     }
 
     #[test]
+    fn appending_motion_to_pack_asset_preserves_pack_fields() {
+        let storage = temp_storage("pack-motion");
+        let pack = storage
+            .save_pack(SavePackPayload {
+                name: "Motion Pack".into(),
+                assets: vec![pack_asset("a", "Hardy Ranger", "character")],
+                ..Default::default()
+            })
+            .unwrap();
+        let object_id = pack.object_ids[0].clone();
+        let saved = storage
+            .save_export(SaveExportPayload {
+                object_id: object_id.clone(),
+                sprite_id: "ignored".into(),
+                prompt: "a new prompt, side view".into(),
+                category: "character".into(),
+                view: "front".into(),
+                ..payload("ignored", "idle", "idle", "library")
+            })
+            .unwrap();
+        assert_eq!(saved.object_id, "Hardy Ranger");
+        assert!(saved.dir.contains(&object_id));
+        let rows = storage.list_objects().unwrap();
+        let row = rows.iter().find(|r| r.meta.id == object_id).unwrap();
+        assert_eq!(row.meta.actions.len(), 1);
+        assert_eq!(row.meta.pack_id, pack.pack_id);
+        assert_eq!(row.meta.pack_name, "Motion Pack");
+        assert_eq!(row.meta.pack_type, "character");
+        assert_eq!(row.meta.name, "Hardy Ranger");
+    }
+
+    #[test]
     fn different_sprites_become_different_objects() {
         let storage = temp_storage("two-chars");
         let a = storage.save_export(payload("sprite-aaa-00", "run", "run", "strip")).unwrap();
@@ -969,6 +1382,45 @@ mod tests {
         assert_eq!(a.action_id, b.action_id);
         assert_ne!(a.action_id, c.action_id);
         assert!(a.action_id.starts_with("custom-spin-kick-"));
+    }
+
+    #[test]
+    fn new_recipe_actions_use_stable_ids_and_overwrite() {
+        let storage = temp_storage("new-actions");
+        let mut first_slash = String::new();
+        for key in [
+            "run", "jump", "hurt", "emote", "slash", "cast", "shoot", "block", "turnaround",
+            "expression",
+        ] {
+            let saved = storage
+                .save_export(payload("sprite-new-00", key, key, "strip"))
+                .unwrap();
+            assert_eq!(saved.action_id, key);
+            if key == "slash" {
+                first_slash = saved.dir;
+            }
+        }
+        let again = storage
+            .save_export(SaveExportPayload {
+                sheet_json: Some(json!({
+                    "format": "pixtorm-sheet/v1",
+                    "plan": {"loop": false, "experimental": true}
+                })),
+                ..payload("sprite-new-00", "slash", "slash", "sheet")
+            })
+            .unwrap();
+        assert_eq!(again.action_id, "slash");
+        assert_eq!(again.dir, first_slash);
+        let rows = storage.list_objects().unwrap();
+        let obj = rows
+            .iter()
+            .find(|r| r.meta.id == again.object_id)
+            .unwrap();
+        assert_eq!(obj.meta.actions.len(), 10);
+        assert_eq!(obj.meta.actions.iter().filter(|a| a.id == "slash").count(), 1);
+        let sheet = fs::read_to_string(PathBuf::from(&again.dir).join("sheet.json")).unwrap();
+        assert!(sheet.contains(r#""loop": false"#));
+        assert!(sheet.contains(r#""experimental": true"#));
     }
 
     #[test]
@@ -1092,5 +1544,225 @@ mod tests {
         assert!(root.join("marker.txt").is_file());
         assert!(!legacy.exists());
         let _ = fs::remove_dir_all(&home);
+    }
+
+    fn pack_asset(id: &str, name: &str, pack_type: &str) -> SavePackAssetPayload {
+        SavePackAssetPayload {
+            id: id.into(),
+            name: name.into(),
+            pack_type: pack_type.into(),
+            category: String::new(),
+            view: "front".into(),
+            prompt: format!("a {name}, front view"),
+            sprite_id: format!("sprite-{id}"),
+            source_png_b64: Some(b64(format!("png-{id}").as_bytes())),
+        }
+    }
+
+    #[test]
+    fn saves_pack_with_objects_and_list_packs() {
+        let storage = temp_storage("packs");
+        assert!(storage.root.join("assets/packs").is_dir());
+        let result = storage
+            .save_pack(SavePackPayload {
+                pack_id: String::new(),
+                name: "Frostbound Frontier".into(),
+                description: "A snowy frontier.".into(),
+                world: "snowy village".into(),
+                created_at: "2026-12-28T01:00:00.000Z".into(),
+                assets: vec![
+                    pack_asset("frost-ranger", "Frost Ranger", "character"),
+                    pack_asset("ice-axe", "Bone Ice Axe", "weapon"),
+                    pack_asset("lodge", "Snowy Timber Lodge", "building"),
+                ],
+            })
+            .unwrap();
+        assert_eq!(result.count, 3);
+        assert_eq!(result.object_ids.len(), 3);
+        assert!(result.pack_id.starts_with("pack-frostbound-frontier-"));
+        let pack_dir = PathBuf::from(&result.dir);
+        assert!(pack_dir.join("pack.json").is_file());
+        let pack_meta: PackMeta =
+            serde_json::from_str(&fs::read_to_string(pack_dir.join("pack.json")).unwrap()).unwrap();
+        assert_eq!(pack_meta.name, "Frostbound Frontier");
+        assert_eq!(pack_meta.world, "snowy village");
+        assert_eq!(pack_meta.created_at, "2026-12-28T01:00:00.000Z");
+
+        let rows = storage.list_objects().unwrap();
+        assert_eq!(rows.len(), 3);
+        let ranger = rows.iter().find(|r| r.meta.name == "Frost Ranger").unwrap();
+        assert_eq!(ranger.meta.pack_id, result.pack_id);
+        assert_eq!(ranger.meta.pack_name, "Frostbound Frontier");
+        assert_eq!(ranger.meta.pack_type, "character");
+        assert_eq!(ranger.meta.category, "character");
+        assert!(ranger.meta.actions.is_empty());
+        assert!(PathBuf::from(&ranger.dir).join("source.png").is_file());
+        let weapon = rows.iter().find(|r| r.meta.name == "Bone Ice Axe").unwrap();
+        assert_eq!(weapon.meta.category, "item");
+        let building = rows.iter().find(|r| r.meta.name == "Snowy Timber Lodge").unwrap();
+        assert_eq!(building.meta.category, "scene");
+
+        let packs = storage.list_packs().unwrap();
+        assert_eq!(packs.len(), 1);
+        assert_eq!(packs[0].meta.id, result.pack_id);
+        assert_eq!(packs[0].meta.name, "Frostbound Frontier");
+        assert_eq!(packs[0].object_count, 3);
+        assert_eq!(packs[0].dir, result.dir);
+    }
+
+    #[test]
+    fn save_pack_rejects_bad_payloads() {
+        let storage = temp_storage("packs-invalid");
+        let bad_type = SavePackPayload {
+            name: "Bad Pack".into(),
+            assets: vec![pack_asset("x", "Thing", "not-a-type")],
+            ..Default::default()
+        };
+        assert!(storage.save_pack(bad_type).unwrap_err().contains("Invalid pack type"));
+        let bad_type = SavePackPayload {
+            name: "   ".into(),
+            assets: vec![pack_asset("x", "Thing", "item")],
+            ..Default::default()
+        };
+        assert!(storage.save_pack(bad_type).is_err());
+        let no_source = SavePackPayload {
+            name: "Empty".into(),
+            assets: vec![],
+            ..Default::default()
+        };
+        assert!(storage.save_pack(no_source).unwrap_err().contains("at least one asset"));
+        let mut missing = pack_asset("x", "Thing", "item");
+        missing.source_png_b64 = None;
+        assert!(storage
+            .save_pack(SavePackPayload {
+                name: "Missing".into(),
+                assets: vec![missing],
+                ..Default::default()
+            })
+            .unwrap_err()
+            .contains("source_png_b64"));
+        assert!(storage.list_objects().unwrap().is_empty());
+        assert!(storage.list_packs().unwrap().is_empty());
+        assert!(storage
+            .save_pack(SavePackPayload {
+                pack_id: "../evil".into(),
+                name: "Evil".into(),
+                assets: vec![pack_asset("x", "Thing", "item")],
+                ..Default::default()
+            })
+            .is_err());
+    }
+
+    #[test]
+    fn update_object_source_keeps_pack_membership_and_id() {
+        let storage = temp_storage("pack-refine");
+        let result = storage
+            .save_pack(SavePackPayload {
+                name: "Harbor Pack".into(),
+                description: "Docks.".into(),
+                world: "harbor".into(),
+                created_at: "2026-12-28T01:00:00.000Z".into(),
+                assets: vec![pack_asset("pirate", "Harbor Pirate", "character")],
+                ..Default::default()
+            })
+            .unwrap();
+        let before = storage.list_objects().unwrap();
+        let original = before[0].meta.clone();
+        let rows = storage
+            .update_object_source(UpdateObjectSourcePayload {
+                object_id: original.id.clone(),
+                prompt: Some("a smiling pirate captain in a blue coat, front view".into()),
+                view: Some("side".into()),
+                sprite_id: Some("sprite-refined".into()),
+                source_png_b64: b64(b"new-source-bytes"),
+            })
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+        let row = &rows[0];
+        assert_eq!(row.meta.id, original.id);
+        assert_eq!(row.meta.name, "Harbor Pirate");
+        assert_eq!(row.meta.pack_id, result.pack_id);
+        assert_eq!(row.meta.pack_name, "Harbor Pack");
+        assert_eq!(row.meta.pack_type, "character");
+        assert_eq!(row.meta.view, "side");
+        assert_eq!(row.meta.sprite_id, "sprite-refined");
+        assert!(row.meta.prompt.contains("smiling pirate"));
+        assert_eq!(row.thumb_b64.as_deref(), Some(b64(b"new-source-bytes").as_str()));
+        assert_ne!(row.meta.updated_at, original.updated_at);
+
+        let err = storage
+            .update_object_source(UpdateObjectSourcePayload {
+                object_id: original.id.clone(),
+                view: Some("diagonal".into()),
+                source_png_b64: b64(b"x"),
+                ..Default::default()
+            })
+            .unwrap_err();
+        assert!(err.contains("Invalid view"));
+        assert!(storage
+            .update_object_source(UpdateObjectSourcePayload {
+                object_id: "../evil".into(),
+                source_png_b64: b64(b"x"),
+                ..Default::default()
+            })
+            .is_err());
+        assert!(storage
+            .update_object_source(UpdateObjectSourcePayload {
+                object_id: original.id.clone(),
+                source_png_b64: String::new(),
+                ..Default::default()
+            })
+            .unwrap_err()
+            .contains("source_png_b64"));
+    }
+
+    #[test]
+    fn deleting_pack_assets_updates_pack_count() {
+        let storage = temp_storage("pack-delete");
+        let result = storage
+            .save_pack(SavePackPayload {
+                name: "Delete Me".into(),
+                assets: vec![
+                    pack_asset("a", "Alpha", "item"),
+                    pack_asset("b", "Beta", "prop"),
+                ],
+                ..Default::default()
+            })
+            .unwrap();
+        let rows = storage.list_objects().unwrap();
+        let row = rows.iter().find(|r| r.meta.name == "Alpha").unwrap();
+        storage.delete_object(&row.meta.id).unwrap();
+        let packs = storage.list_packs().unwrap();
+        let pack = packs.iter().find(|p| p.meta.id == result.pack_id).unwrap();
+        assert_eq!(pack.object_count, 1);
+    }
+
+    #[test]
+    fn old_object_json_without_pack_fields_still_loads() {
+        let storage = temp_storage("pack-compat");
+        let obj_dir = storage.objects_dir().join("legacy-obj");
+        fs::create_dir_all(&obj_dir).unwrap();
+        fs::write(obj_dir.join("source.png"), b"src").unwrap();
+        fs::write(
+            obj_dir.join("object.json"),
+            serde_json::to_string(&json!({
+                "id": "legacy-obj",
+                "name": "Legacy",
+                "prompt": "a legacy sprite",
+                "spriteId": "sprite-legacy",
+                "category": "character",
+                "view": "front",
+                "createdAt": "2026-01-01T00:00:00.000Z",
+                "updatedAt": "2026-01-01T00:00:00.000Z",
+                "actions": []
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let rows = storage.list_objects().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].meta.pack_id, "");
+        assert_eq!(rows[0].meta.pack_name, "");
+        assert_eq!(rows[0].meta.pack_type, "");
     }
 }

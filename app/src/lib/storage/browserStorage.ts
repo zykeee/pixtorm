@@ -1,4 +1,4 @@
-import type { ObjectAction, ObjectRecord, StoragePaths } from '../types';
+import type { ObjectAction, ObjectRecord, PackRecord, StoragePaths } from '../types';
 import {
   buildSheetJson,
   exportFileName,
@@ -9,10 +9,14 @@ import {
   type LibraryRequest,
   type PreviewAssetFile,
   type SavedExport,
+  type SavedPack,
+  type SavePackRequest,
   type StorageClient,
+  type UpdateObjectSourceRequest,
 } from './types';
 
 const OBJECTS_KEY = 'pixtorm.objects.v1';
+const PACKS_KEY = 'pixtorm.packs.v1';
 const LEGACY_OBJECTS_KEY = 'autorig.objects.v1';
 const LEGACY_CHARACTERS_KEY = 'autorig.characters.v1';
 
@@ -189,6 +193,97 @@ export class BrowserStorage implements StorageClient {
     return false;
   }
 
+  async savePack(req: SavePackRequest): Promise<SavedPack> {
+    const createdAt = req.createdAt || new Date().toISOString();
+    const packId = `pack-${slug(req.name, 'pack')}-${hashHex(`${req.name}|${req.world}|${createdAt}`, 6)}`;
+    const thumbs = await Promise.all(
+      req.assets.map((asset) =>
+        fetchBase64(asset.sourceSrc)
+          .then((b64) => `data:image/png;base64,${b64}`)
+          .catch(() => undefined),
+      ),
+    );
+    const list = this.readObjects();
+    const objectIds: string[] = [];
+    const newObjects: ObjectRecord[] = req.assets.map((asset, index) => {
+      const objectId = `${packId}-${slug(asset.name || asset.id, 'asset')}-${hashHex(`${asset.id}|${index}`, 4)}`;
+      objectIds.push(objectId);
+      return {
+        id: objectId,
+        name: asset.name || asset.id,
+        prompt: asset.prompt,
+        spriteId: asset.spriteId,
+        category: asset.category,
+        view: asset.view,
+        createdAt,
+        updatedAt: createdAt,
+        dir: `browser-downloads/objects/${objectId}/`,
+        thumbSrc: thumbs[index],
+        actions: [],
+        packId,
+        packName: req.name,
+        packType: asset.packType,
+      };
+    });
+    this.writeObjects([...newObjects, ...list]);
+    const pack: PackRecord = {
+      id: packId,
+      name: req.name,
+      description: req.description,
+      world: req.world,
+      createdAt,
+      updatedAt: createdAt,
+      dir: `browser-downloads/packs/${packId}/`,
+      objectCount: newObjects.length,
+    };
+    this.writePacks([pack, ...this.readPacks().filter((p) => p.id !== packId)]);
+    return {
+      packId,
+      objectIds,
+      dir: pack.dir,
+      count: newObjects.length,
+      message: `Browser preview mode: recorded pack ${packId} (${newObjects.length} assets) in localStorage.`,
+      mode: 'browser',
+    };
+  }
+
+  async listPacks(): Promise<PackRecord[]> {
+    const objects = this.readObjects();
+    return this.readPacks()
+      .map((pack) => ({
+        ...pack,
+        objectCount: objects.filter((o) => o.packId === pack.id).length,
+      }))
+      .sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1));
+  }
+
+  async updateObjectSource(req: UpdateObjectSourceRequest): Promise<ObjectRecord[]> {
+    const thumbSrc = await fetchBase64(req.sourceSrc)
+      .then((b64) => `data:image/png;base64,${b64}`)
+      .catch(() => undefined);
+    const updatedAt = new Date().toISOString();
+    const rows = this.readObjects().map((o) => {
+      if (o.id !== req.objectId) return o;
+      return {
+        ...o,
+        prompt: req.prompt?.trim() || o.prompt,
+        view: req.view?.trim() || o.view,
+        spriteId: req.spriteId?.trim() || o.spriteId,
+        thumbSrc: thumbSrc ?? o.thumbSrc,
+        updatedAt,
+      };
+    });
+    this.writeObjects(rows);
+    const touched = rows.find((o) => o.id === req.objectId);
+    if (touched?.packId) {
+      const packs = this.readPacks().map((p) =>
+        p.id === touched.packId ? { ...p, updatedAt } : p,
+      );
+      this.writePacks(packs);
+    }
+    return this.listObjects();
+  }
+
   async getActionAsset(
     _objectId: string,
     _actionId: string,
@@ -215,5 +310,20 @@ export class BrowserStorage implements StorageClient {
     localStorage.setItem(OBJECTS_KEY, JSON.stringify(records));
     localStorage.removeItem(LEGACY_OBJECTS_KEY);
     localStorage.removeItem(LEGACY_CHARACTERS_KEY);
+  }
+
+  private readPacks(): PackRecord[] {
+    try {
+      const raw = localStorage.getItem(PACKS_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? (parsed as PackRecord[]) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  private writePacks(records: PackRecord[]): void {
+    localStorage.setItem(PACKS_KEY, JSON.stringify(records));
   }
 }

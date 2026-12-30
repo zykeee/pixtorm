@@ -1,4 +1,4 @@
-import type { ObjectRecord, QA, StoragePaths } from '../types';
+import type { ObjectRecord, PackRecord, QA, StoragePaths } from '../types';
 
 export type ExportKind = 'strip' | 'sheet' | 'gif';
 
@@ -38,6 +38,42 @@ export interface SavedExport {
   download?: { filename: string; url: string };
 }
 
+export interface SavePackAsset {
+  id: string;
+  name: string;
+  packType: string;
+  category: string;
+  view: string;
+  prompt: string;
+  spriteId: string;
+  sourceSrc: string;
+}
+
+export interface SavePackRequest {
+  name: string;
+  description: string;
+  world: string;
+  createdAt: string;
+  assets: SavePackAsset[];
+}
+
+export interface SavedPack {
+  packId: string;
+  objectIds: string[];
+  dir: string;
+  count: number;
+  message: string;
+  mode: 'tauri' | 'browser';
+}
+
+export interface UpdateObjectSourceRequest {
+  objectId: string;
+  prompt?: string;
+  view?: string;
+  spriteId?: string;
+  sourceSrc: string;
+}
+
 export type PreviewAssetFile = 'preview.gif' | 'strip.png' | 'source.png';
 
 export interface StorageClient {
@@ -49,6 +85,9 @@ export interface StorageClient {
   deleteAction(objectId: string, actionId: string): Promise<ObjectRecord[]>;
   saveExport(req: ExportRequest): Promise<SavedExport>;
   saveToLibrary(req: LibraryRequest): Promise<SavedExport>;
+  savePack(req: SavePackRequest): Promise<SavedPack>;
+  listPacks(): Promise<PackRecord[]>;
+  updateObjectSource(req: UpdateObjectSourceRequest): Promise<ObjectRecord[]>;
   reveal(path: string): Promise<boolean>;
   getActionAsset(objectId: string, actionId: string, file: PreviewAssetFile): Promise<string | null>;
 }

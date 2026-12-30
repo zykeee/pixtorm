@@ -145,6 +145,8 @@
           <img class="gif" src={gifSrc} alt={selectedAction ? displayAction(selectedAction) : object.name} />
         {:else if stripSrc}
           <canvas bind:this={canvasEl} width="256" height="256"></canvas>
+        {:else if object.actions.length === 0 && object.thumbSrc}
+          <img class="gif" src={object.thumbSrc} alt={object.name} />
         {:else}
           <span class="pstate">{t('library.previewNone')}</span>
         {/if}
@@ -189,6 +191,16 @@
               {:else}
                 <button class="ghost danger" onclick={() => (confirmingClear = true)}>{t('library.clearAction')}</button>
               {/if}
+            </div>
+          {/if}
+        {:else if object.actions.length === 0}
+          <div class="pmeta">
+            <b>{object.name}</b>
+            <small>{object.prompt || t('library.promptEmpty')}</small>
+          </div>
+          {#if storage.mode === 'tauri'}
+            <div class="pbtns">
+              <button class="ghost" onclick={() => storage.reveal(object.dir)}>{t('library.previewOpenObject')}</button>
             </div>
           {/if}
         {/if}

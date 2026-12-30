@@ -12,7 +12,8 @@ use base64::Engine as _;
 use serde_json::{json, Value};
 
 use super::protocol::{
-    EngineEvent, METHOD_ANIMATE, METHOD_JOB_CANCEL, METHOD_SPRITE_GENERATE, METHOD_STATUS,
+    EngineEvent, METHOD_ANIMATE, METHOD_COPYANIM_ANIMATE, METHOD_EXPRESSION, METHOD_JOB_CANCEL,
+    METHOD_PACK_GENERATE, METHOD_SPRITE_GENERATE, METHOD_STATUS, METHOD_TURNAROUND,
 };
 use super::{EngineClient, EngineError, EngineStatus, EventSink};
 
@@ -317,12 +318,92 @@ fn map_sprite_generate(params: &Value, result: Value) -> Result<Value, EngineErr
     Ok(Value::Array(candidates))
 }
 
+fn map_pack_generate(params: &Value, result: Value) -> Result<Value, EngineError> {
+    let request_assets = params.get("assets").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+    let raw_assets = result.get("assets").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+    let mut assets = Vec::with_capacity(raw_assets.len());
+    for (asset_index, raw) in raw_assets.iter().enumerate() {
+        let id = raw
+            .get("id")
+            .and_then(|v| v.as_str())
+            .map(String::from)
+            .unwrap_or_else(|| format!("asset-{}", asset_index + 1));
+        let status = raw.get("status").and_then(|v| v.as_str()).unwrap_or("error").to_string();
+        let request = request_assets
+            .iter()
+            .find(|item| item.get("id").and_then(|v| v.as_str()) == Some(id.as_str()));
+        let prompt = request
+            .and_then(|item| item.get("prompt"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        let category = request
+            .and_then(|item| item.get("category"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("character");
+        let caption: String = prompt.chars().take(60).collect();
+        let mut candidates = Vec::new();
+        if let Some(list) = raw.get("candidates").and_then(|v| v.as_array()) {
+            for (index, c) in list.iter().enumerate() {
+                let cid = c
+                    .get("id")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| worker_error("pack candidate missing id"))?;
+                let path = c
+                    .get("path")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| worker_error("pack candidate missing path"))?;
+                candidates.push(json!({
+                    "id": cid,
+                    "index": c.get("index").and_then(|v| v.as_u64()).unwrap_or(index as u64),
+                    "objectId": c.get("category").and_then(|v| v.as_str()).unwrap_or(category),
+                    "seed": c.get("seed").cloned().unwrap_or(json!(0)),
+                    "label": format!("sprite-{:02}", index + 1),
+                    "caption": caption,
+                    "src": data_url(path, "image/png")?,
+                }));
+            }
+        }
+        let mut item = json!({
+            "id": id,
+            "status": status,
+            "candidates": candidates,
+        });
+        if let Some(error) = raw.get("error").and_then(|v| v.as_str()) {
+            item["error"] = json!(error);
+        }
+        assets.push(item);
+    }
+    Ok(json!({
+        "assets": assets,
+        "model": result.get("model").cloned().unwrap_or(Value::Null),
+        "timingMs": result.get("timing_ms").cloned().unwrap_or(json!(0)),
+        "parallel": result.get("parallel").cloned().unwrap_or(json!(false)),
+        "batchSize": result.get("batch_size").cloned().unwrap_or(json!(1)),
+        "batches": result.get("batches").cloned().unwrap_or(json!(0)),
+    }))
+}
+
 fn map_animate(params: &Value, result: &Value) -> Result<Value, EngineError> {
     let str_of = |key: &str| -> Option<&str> { result.get(key).and_then(|v| v.as_str()) };
     let sprite_path = str_of("sprite_path").ok_or_else(|| worker_error("animate result missing sprite_path"))?;
     let strip_path = str_of("strip_path").ok_or_else(|| worker_error("animate result missing strip_path"))?;
     let gif_path = str_of("gif_path").ok_or_else(|| worker_error("animate result missing gif_path"))?;
-    let motion = params.get("motion").and_then(|v| v.as_str()).unwrap_or("idle");
+    let motion_owned = result
+        .get("motion")
+        .and_then(|v| v.as_str())
+        .or_else(|| params.get("motion").and_then(|v| v.as_str()))
+        .unwrap_or("idle")
+        .to_string();
+    let motion = motion_owned.as_str();
+    let is_custom = motion == "custom";
+    let custom_label = result
+        .get("label")
+        .and_then(|v| v.as_str())
+        .or_else(|| params.get("pose_plan").and_then(|p| p.get("label")).and_then(|v| v.as_str()))
+        .unwrap_or("Custom Motion")
+        .to_string();
+    let action_label = if is_custom { custom_label.clone() } else { motion.to_string() };
+    let action_key = if is_custom { "custom".to_string() } else { motion.to_string() };
     let category = params.get("category").and_then(|v| v.as_str()).unwrap_or("character");
     let view = params.get("view").and_then(|v| v.as_str()).unwrap_or("front");
     let prompt = params.get("prompt").cloned().unwrap_or(json!(""));
@@ -355,15 +436,25 @@ fn map_animate(params: &Value, result: &Value) -> Result<Value, EngineError> {
         "planAttempts": 0,
         "planSecs": (timing_ms / 100.0).round() / 10.0,
     });
+    let loop_flag = result.get("loop").and_then(|v| v.as_bool()).unwrap_or(true);
+    let experimental = result.get("experimental").and_then(|v| v.as_bool()).unwrap_or(false);
+    let palette_lock = result.get("palette_lock").cloned().unwrap_or(json!(true));
+    let recipe_meta = result.get("recipe").cloned().unwrap_or(Value::Null);
+    let inbetween = result.get("inbetween").cloned().unwrap_or(Value::Null);
+    let views = result.get("views").cloned().unwrap_or(Value::Null);
+    let expressions = result.get("expressions").cloned().unwrap_or(Value::Null);
     let options = json!({
         "frames": params.get("frames").cloned().unwrap_or(Value::Null),
         "facing": params.get("facing").cloned().unwrap_or(Value::Null),
         "method": params.get("method").cloned().unwrap_or(Value::Null),
         "kind": params.get("kind").cloned().unwrap_or(Value::Null),
         "idle_mode": params.get("idle_mode").cloned().unwrap_or(Value::Null),
+        "palette_lock": palette_lock,
+        "expression": params.get("expression").cloned().unwrap_or(Value::Null),
+        "smear": params.get("smear").cloned().unwrap_or(Value::Null),
     });
-    let plan = json!({
-        "name": motion,
+    let mut plan = json!({
+        "name": action_label,
         "backend": "solstice",
         "category": category,
         "view": view,
@@ -374,28 +465,54 @@ fn map_animate(params: &Value, result: &Value) -> Result<Value, EngineError> {
         "prompt": prompt,
         "frame_ms": frame_ms,
         "duration_ms": duration_ms,
+        "loop": loop_flag,
+        "experimental": experimental,
+        "palette_lock": palette_lock,
+        "recipe": recipe_meta,
+        "mask_source": result.get("mask_source").cloned().unwrap_or(Value::Null),
+        "mask_pixels": result.get("mask_pixels").cloned().unwrap_or(Value::Null),
+        "pivot": result.get("pivot").cloned().unwrap_or(Value::Null),
     });
-    let bundle = json!({
+    if is_custom {
+        plan["label"] = json!(action_label);
+        plan["custom_plan"] = result.get("custom_plan").cloned().unwrap_or(Value::Null);
+    }
+    if !inbetween.is_null() {
+        plan["inbetween"] = inbetween.clone();
+    }
+    let mut bundle = json!({
         "backend": "solstice",
         "motion": motion,
         "info": info,
         "mode": mode_used,
         "options": options,
         "prompt": prompt,
-        "plan": plan,
+        "loop": loop_flag,
+        "experimental": experimental,
+        "palette_lock": palette_lock,
+        "recipe": recipe_meta,
         "qa": qa,
         "note": Value::Null,
         "mock": false,
     });
+    if !views.is_null() {
+        plan["views"] = views.clone();
+        bundle["views"] = views;
+    }
+    if !expressions.is_null() {
+        plan["expressions"] = expressions.clone();
+        bundle["expressions"] = expressions;
+    }
+    bundle["plan"] = plan.clone();
     let job_id = params.get("job_id").and_then(|v| v.as_str()).unwrap_or("job");
     let sprite_id = params.get("sprite_id").and_then(|v| v.as_str()).unwrap_or("sprite");
     Ok(json!({
         "jobId": job_id,
         "objectId": category,
         "spriteId": sprite_id,
-        "action": motion,
-        "actionKey": motion,
-        "custom": false,
+        "action": action_label,
+        "actionKey": action_key,
+        "custom": is_custom,
         "sourceSrc": data_url(sprite_path, "image/png")?,
         "stripSrc": data_url(strip_path, "image/png")?,
         "gifSrc": data_url(gif_path, "image/gif")?,
@@ -418,7 +535,8 @@ impl EngineClient for StdioWorkerClient {
         let result = self.request(method, params.clone(), Some(emit))?;
         match method {
             METHOD_SPRITE_GENERATE => map_sprite_generate(&params, result),
-            METHOD_ANIMATE => map_animate(&params, &result),
+            METHOD_PACK_GENERATE => map_pack_generate(&params, result),
+            METHOD_ANIMATE | METHOD_TURNAROUND | METHOD_EXPRESSION | METHOD_COPYANIM_ANIMATE => map_animate(&params, &result),
             _ => Ok(result),
         }
     }
@@ -459,6 +577,152 @@ fn offline_status(error: &str) -> EngineStatus {
 mod tests {
     use super::*;
     use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn map_animate_carries_recipe_metadata_and_sheet_fields() {
+        let dir = std::env::temp_dir().join(format!("pixtorm-map-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let sprite = dir.join("source.png");
+        let strip = dir.join("strip.png");
+        let gif = dir.join("preview.gif");
+        std::fs::write(&sprite, b"src").unwrap();
+        std::fs::write(&strip, b"strip").unwrap();
+        std::fs::write(&gif, b"gif").unwrap();
+        let result = json!({
+            "sprite_path": sprite.to_string_lossy(),
+            "strip_path": strip.to_string_lossy(),
+            "gif_path": gif.to_string_lossy(),
+            "frames": [strip.to_string_lossy()],
+            "frame_count": 5,
+            "frame_ms": 350,
+            "duration_ms": 1750,
+            "motion": "turnaround",
+            "info": "front, left, right, back, three-quarter",
+            "mode": "turnaround",
+            "loop": true,
+            "experimental": false,
+            "palette_lock": false,
+            "timing_ms": 1234.5,
+            "views": ["front", "left", "right", "back", "three-quarter"],
+            "recipe": {"id": "turnaround", "strategy": "turnaround"},
+        });
+        let params = json!({
+            "sprite_id": "spr-00",
+            "prompt": "a knight",
+            "category": "character",
+            "view": "front",
+            "job_id": "job-1",
+        });
+        let mapped = map_animate(&params, &result).unwrap();
+        assert_eq!(mapped["actionKey"], "turnaround");
+        assert_eq!(mapped["action"], "turnaround");
+        assert_eq!(mapped["plan"]["loop"], true);
+        assert_eq!(mapped["plan"]["experimental"], false);
+        assert_eq!(mapped["plan"]["palette_lock"], false);
+        assert_eq!(mapped["plan"]["recipe"]["strategy"], "turnaround");
+        assert_eq!(mapped["plan"]["views"].as_array().unwrap().len(), 5);
+        assert_eq!(mapped["planBundle"]["views"].as_array().unwrap().len(), 5);
+        assert!(mapped["stripSrc"].as_str().unwrap().starts_with("data:image/png;base64,"));
+
+        let expr = json!({
+            "sprite_path": sprite.to_string_lossy(),
+            "strip_path": strip.to_string_lossy(),
+            "gif_path": gif.to_string_lossy(),
+            "frames": [strip.to_string_lossy()],
+            "frame_count": 2,
+            "frame_ms": 350,
+            "duration_ms": 700,
+            "motion": "expression",
+            "info": "happy, sad",
+            "mode": "expression",
+            "loop": true,
+            "experimental": true,
+            "palette_lock": true,
+            "timing_ms": 500.0,
+            "expressions": ["happy", "sad"],
+            "recipe": {"id": "expression", "strategy": "expression_sheet"},
+        });
+        let mapped_expr = map_animate(&params, &expr).unwrap();
+        assert_eq!(mapped_expr["actionKey"], "expression");
+        assert_eq!(mapped_expr["plan"]["experimental"], true);
+        assert_eq!(mapped_expr["plan"]["expressions"].as_array().unwrap().len(), 2);
+
+        let custom = json!({
+            "sprite_path": sprite.to_string_lossy(),
+            "strip_path": strip.to_string_lossy(),
+            "gif_path": gif.to_string_lossy(),
+            "frames": [strip.to_string_lossy()],
+            "frame_count": 4,
+            "frame_ms": 110,
+            "duration_ms": 440,
+            "motion": "custom",
+            "label": "Pounce",
+            "custom": true,
+            "info": "side, Pounce",
+            "mode": "Pounce",
+            "loop": false,
+            "experimental": false,
+            "palette_lock": true,
+            "timing_ms": 800.0,
+            "custom_plan": {"id": "pounce", "label": "Pounce", "poses": ["crouching low"], "sequence": ["base", 1, "base"], "frameMs": 110, "loop": false},
+            "inbetween": {"method": "deterministic", "model": "deterministic", "inserted": 2, "transitions": 2},
+            "recipe": {"id": "custom", "strategy": "custom"},
+        });
+        let mapped_custom = map_animate(&params, &custom).unwrap();
+        assert_eq!(mapped_custom["actionKey"], "custom");
+        assert_eq!(mapped_custom["action"], "Pounce");
+        assert_eq!(mapped_custom["custom"], true);
+        assert_eq!(mapped_custom["plan"]["name"], "Pounce");
+        assert_eq!(mapped_custom["plan"]["motion"], "custom");
+        assert_eq!(mapped_custom["plan"]["custom_plan"]["label"], "Pounce");
+        assert_eq!(mapped_custom["plan"]["inbetween"]["method"], "deterministic");
+        assert_eq!(mapped_custom["plan"]["inbetween"]["inserted"], 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn map_pack_generate_maps_partial_errors_and_candidates() {
+        let dir = std::env::temp_dir().join(format!("pixtorm-pack-map-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let png = dir.join("pack-01-00.png");
+        std::fs::write(&png, b"png-bytes").unwrap();
+        let params = json!({
+            "assets": [
+                {"id": "frost-ranger", "prompt": "a hooded ranger, front view", "category": "character", "view": "front"},
+                {"id": "broken-axe", "prompt": "a bone axe, front view", "category": "item", "view": "front"}
+            ]
+        });
+        let result = json!({
+            "assets": [
+                {
+                    "id": "frost-ranger", "status": "done",
+                    "candidates": [{"id": "pack-01-00", "index": 0, "seed": 120, "path": png.to_string_lossy(), "category": "character"}],
+                    "error": null
+                },
+                {"id": "broken-axe", "status": "error", "candidates": [], "error": "RuntimeError: boom"}
+            ],
+            "model": "solstice-62m-pixel-art",
+            "timing_ms": 4200.5,
+            "parallel": true,
+            "batch_size": 8,
+            "batches": 2
+        });
+        let mapped = map_pack_generate(&params, result).unwrap();
+        let assets = mapped["assets"].as_array().unwrap();
+        assert_eq!(assets.len(), 2);
+        assert_eq!(assets[0]["status"], "done");
+        assert_eq!(assets[0]["candidates"][0]["id"], "pack-01-00");
+        assert_eq!(assets[0]["candidates"][0]["objectId"], "character");
+        assert_eq!(assets[0]["candidates"][0]["caption"], "a hooded ranger, front view");
+        assert!(assets[0]["candidates"][0]["src"].as_str().unwrap().starts_with("data:image/png;base64,"));
+        assert_eq!(assets[1]["status"], "error");
+        assert_eq!(assets[1]["error"], "RuntimeError: boom");
+        assert_eq!(assets[1]["candidates"].as_array().unwrap().len(), 0);
+        assert_eq!(mapped["parallel"], true);
+        assert_eq!(mapped["batchSize"], 8);
+        assert_eq!(mapped["timingMs"], 4200.5);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     #[ignore = "requires local Solstice 62M + Prism models and the release pixtorm-engine binary"]

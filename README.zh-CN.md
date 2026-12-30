@@ -9,7 +9,7 @@
 
 **Local-first pixel art studio. Fully offline.**
 
-**Pixtorm** 是一个本地优先的像素精灵与动作工作台：输入一句描述，生成 32×32 像素精灵，再为其生成 walk / hop / idle / static 动作，并在本地 Library 中管理资产。所有生成都在本机运行，模型按需下载，不上传数据。
+**Pixtorm** 是一个本地优先的像素精灵与动作工作台：描述一个对象或整个游戏世界，生成 32×32 像素精灵（包括由本地 LLM 规划并并行生成的整套静态 **素材包 / Packs**），再为其生成本地动作（walk / run / jump / hop / idle / hurt / emote / slash / cast / shoot / block）与多视角/表情表，并在本地 Library 中管理资产。所有生成都在本机运行，模型按需下载，不上传数据。
 
 > 研究结论与模型选型记录见 [`RESEARCH.md`](./RESEARCH.md)。早期实验代码、脚本、权重和输出已从仓库移除。
 
@@ -31,8 +31,10 @@ docs/screenshots/    README 使用的界面截图
 ## 当前功能
 
 - **Create**：描述对象（Character / Item / Scene + Front / Side / Back）→ 生成 8 个候选 → 选择精灵 → 生成动作 → 预览，**接受**后写入 Library，或**拒绝**后调整重试。
+- **素材包 Packs**（Create 顶部 `精灵 | 素材包` 切换）：描述游戏世界 → 本地 Qwen3 规划器规划 12–16 个静态素材（固定分类：角色/动物/怪物/物品/武器/防具服饰/消耗品食物/场景道具/植物/建筑/背景场景/地形地块/特效/载具/图标UI；缺少规划模型时使用确定性规则回退）→ Solstice 以受控 GPU 批处理并行生成每个素材的 4 个候选（Sprite Canvas v3 回退为单进程逐个生成）→ 逐素材选择候选、包含/排除、编辑提示词后可单独重新生成，最后**接受所选**保存为一个素材包。素材包目前只生成静态精灵。
+- **Library 素材包**：支持 全部 / 素材包 / 单个素材 筛选；素材包卡片显示名称、描述、素材数量与封面缩略图，展开后按素材类型分组显示；保留原有的重命名/预览/删除/生成动作。每个素材包内素材都可离线精修：编辑提示词/视角，重新生成 4 个候选，选择并替换该素材的 `source.png`，同时保留素材包归属、ID 与名称。
 - **随机提示词**：内置 50 条按对象类型分组的预设提示词。
-- **Motion**：基于 Solstice 62M + Prism 60M + Pixel Art Nodes，支持 `walk` / `hop` / `idle` / `static`；高级选项可调帧数、朝向、形态（biped/quadruped）、方式（shear/redraw）和 idle 子模式。
+- **Motion**：帧由 Solstice 62M + Prism 60M + Pixel Art Nodes 渲染。角色动作由本地规划器按角色推导（`engine/py/planner_sidecar.py`）：已安装时使用 Qwen3 4B Instruct MLX 4-bit（Models → 规划（动作 / 素材包），约 2.3 GB，Apache-2.0），否则使用确定性的角色感知规则回退。狐狸会得到自然动作（如扑击 / 摇尾巴 / 奔跑），且不会凭空添加提示词里没有的武器或盾牌。也可以直接输入自定义动作描述（如“向前扑咬”），按需规划成姿势序列。基础动作保留：`walk` / `hop` / `idle` / `hurt` / `turnaround` / `expression`。规划出的动作通过参考注意力从所选精灵生成关键姿势（调色板锁定）并在本地拼装；`hurt` 是确定性像素变换。全部在本地离线运行；仅 `expression` 仍为实验性（32×32 全身面部只有几个像素）。
 - **结果预览**：逐帧 / 播放暂停 / 洋葱皮；接受 / 拒绝；不再单独显示导出步骤。
 - **Library**：按对象聚合动作；预览、重命名显示名、打开目录、清除对象/动作；已有对象可继续“生成动作”。
 - **Models**：Solstice 62M（默认，Apache-2.0）与可选 Sprite Canvas v3（`pixelsprite-canvas-v3`，CC BY-NC 4.0）；按需选择性下载、启用、删除和依赖清理。
@@ -71,7 +73,8 @@ cd ../app && pnpm install && pnpm tauri dev
 ```text
 ~/.pixtorm/
 ├── models/                      # 按需下载的模型与 active.json
-├── assets/objects/<object>/      # source.png、object.json、actions/<action>/{strip.png,sheet.json,preview.gif}
+├── assets/objects/<object>/      # source.png、object.json（含 packId/packName/packType）、actions/<action>/{strip.png,sheet.json,preview.gif}
+├── assets/packs/<pack>/          # pack.json（id/name/description/world/时间戳）
 └── cache/                       # 候选精灵与渲染中间产物
 ```
 
@@ -103,6 +106,11 @@ Pixtorm 源码采用 **MIT License**，见 [`LICENSE`](./LICENSE)。第三方组
 
 ## 已知限制
 
-- 动作仅支持 `walk` / `hop` / `idle` / `static`；不支持 `slash` / `cast` / `dodge` / `jump` 或 VFX。
+- 素材包目前只生成静态精灵（Packs 流程内不生成动作；保存后仍可在 Library 里为单个素材生成动作）。素材包规划复用可选的本地 Qwen3 4B 规划模型（缺失时为确定性的主题规则，共 15 个素材）；M1 Pro 冷启动规划约 21 秒。Solstice 素材包生成默认每批 2 个素材（8 个候选行）；在 M1 Pro 32GB 实测 14 素材 × 4 候选：冷启动约 34.9 秒 / 预热约 27.4 秒，对比逐个 `sprite.generate` 串行约 57.3 秒（约 1.6–2.1 倍加速）；批次 4/8/16 预热实测 32.3/28.5/27.0 秒。提示词质量有波动，32×32 下特效/地形等素材可能偏抽象；Sprite Canvas v3 回退路径在单次引擎调用中串行生成；生成/精修暂不支持取消（sidecar 调用为同步）。
+- 动作渲染仅使用本地 Solstice；角色建议来自本地规划器（已安装 Qwen3 4B MLX 时使用模型，否则规则回退）以及自定义描述。无 VFX 发射器。规划在 M1 Pro 上约 5–15 秒；未安装规划模型时建议为确定性规则，变化较少。补间在 `auto` 模式下有质量门槛：相邻关键帧像素差异过大时保持干净的关键帧切换（不产生残影），因此大幅姿势变化可能不会插入中间帧；可选的本地补间小模型只对平滑/小幅过渡有效。姿势质量随精灵 seed 变化；`expression` 仍为实验性，因为 32×32 全身面部只有 4–6 像素。
+- 规划模型在 macOS arm64 上需要 `mlx-lm`（见 `engine/requirements.txt`）；缺少 `mlx-lm` 或权重时，动作步骤仍可通过规则建议工作。
+- 规划/自定义动作仅支持角色；保存时以规划器给出的名称存为自定义动作。旧的固定配方（`run`/`jump`/`emote`/`slash`/`cast`/`shoot`/`block`）仍保留在引擎中以兼容已保存动作，但不再作为全局角色菜单展示。
+- 满高 32×32 精灵的 `jump` 画布余量有限，空中姿势会收腿并最多上移 3 像素以避免裁切。
+- 多视角/表情表与参考姿势类动作暂未在 UI 中提供遮罩/枢轴控制；姿势词由动作决定（`slash` 会读取提示词里的武器词）。
 - 桌面应用目前以 macOS / MPS 为主要目标；其他平台需自备可用的 Python 推理环境。
 - 模型与代码许可证不同：Solstice 62M 为 Apache-2.0，Prism 为 Gemma Terms，Pixel Art Nodes 与 `pixelsprite` 代码为 Apache-2.0，Sprite Canvas v3 权重为 CC BY-NC 4.0（非商用）。详见 `RESEARCH.md` 与各 vendor 目录下的 LICENSE/NOTICE。

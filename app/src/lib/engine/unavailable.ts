@@ -1,5 +1,23 @@
-import type { Candidate, EngineStatus, RenderResult } from '../types';
-import type { AnimateRequest, EngineClient, EventHandler, GenerateSpritesRequest } from './types';
+import type {
+  Candidate,
+  EngineStatus,
+  PackGenerateResponse,
+  PackPlanResponse,
+  RenderResult,
+} from '../types';
+import type {
+  AnimateRequest,
+  CopyAnimRequest,
+  EngineClient,
+  EventHandler,
+  ExpressionRequest,
+  GenerateSpritesRequest,
+  MotionPlanRequest,
+  MotionPlanResponse,
+  PackGenerateRequest,
+  PackPlanRequest,
+  TurnaroundRequest,
+} from './types';
 
 const MESSAGE = 'The real engine worker only runs inside the desktop app. Start it with `pnpm tauri dev` (or the packaged app).';
 
@@ -28,7 +46,31 @@ export class UnavailableEngine implements EngineClient {
     return this.fail(onEvent);
   }
 
+  planMotion(_req: MotionPlanRequest, onEvent?: EventHandler): Promise<MotionPlanResponse> {
+    return this.fail(onEvent);
+  }
+
+  planPack(_req: PackPlanRequest, onEvent?: EventHandler): Promise<PackPlanResponse> {
+    return this.fail(onEvent);
+  }
+
+  generatePack(_req: PackGenerateRequest, onEvent?: EventHandler): Promise<PackGenerateResponse> {
+    return this.fail(onEvent);
+  }
+
   animate(_req: AnimateRequest, onEvent?: EventHandler): Promise<RenderResult> {
+    return this.fail(onEvent);
+  }
+
+  copyAnim(_req: CopyAnimRequest, onEvent?: EventHandler): Promise<RenderResult> {
+    return this.fail(onEvent);
+  }
+
+  turnaround(_req: TurnaroundRequest, onEvent?: EventHandler): Promise<RenderResult> {
+    return this.fail(onEvent);
+  }
+
+  expression(_req: ExpressionRequest, onEvent?: EventHandler): Promise<RenderResult> {
     return this.fail(onEvent);
   }
 

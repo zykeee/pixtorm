@@ -3,13 +3,14 @@
   import { FRAME_SIZE, FRAME_STRIDE } from '../demoData';
   import { PROMPT_PRESETS } from '../promptPresets';
   import { EngineCancelledError, engine } from '../engine';
+  import type { AnimateRequest, MotionActionPlan, MotionType } from '../engine/types';
   import { actionName, errorText, objectName, stageLabel, t } from '../i18n.svelte';
   import { storage } from '../storage';
   import type { Candidate, EngineEvent, ObjectRecord, RenderResult } from '../types';
+  import PacksView from './PacksView.svelte';
 
   type ObjectType = 'character' | 'item' | 'scene';
   type ViewType = 'front' | 'side' | 'back';
-  type MotionType = 'walk' | 'hop' | 'idle' | 'static';
   type IdleModeOpt = 'auto' | 'body' | 'float' | 'flame' | 'liquid' | 'sway';
   type IdleMode = Exclude<IdleModeOpt, 'auto'>;
   type AttachRequest = { object: ObjectRecord; nonce: number };
@@ -34,6 +35,7 @@
   const generateShortcut = isMac ? '⌘↵' : 'Ctrl+↵';
 
   let prompt = $state('');
+  let mode = $state<'sprite' | 'packs'>('sprite');
   let objectType = $state<ObjectType>('character');
   let view = $state<ViewType>('side');
   let candidates = $state<Candidate[]>([]);
@@ -48,6 +50,8 @@
   let method = $state<'shear' | 'redraw'>('shear');
   let kind = $state<'auto' | 'biped' | 'quadruped'>('auto');
   let idleModeOverride = $state<IdleModeOpt>('auto');
+  let paletteLock = $state(true);
+  let hurtExpression = $state('');
   let acting = $state(false);
   let stage = $state('');
   let percent = $state(0);
@@ -60,6 +64,20 @@
   let saving = $state(false);
   let accepted = $state(false);
   let lastAttachNonce = 0;
+  let motionSuggestions = $state<MotionActionPlan[]>([]);
+  let planSource = $state<'llm' | 'rules' | ''>('');
+  let planning = $state(false);
+  let planStage = $state('');
+  let planPercent = $state(0);
+  let planError = $state('');
+  let selectedPlanId = $state<string | null>(null);
+  let customMotion = $state('');
+  const COPYANIM_ACTIONS = ['idle', 'walk', 'run', 'slash', 'thrust', 'jump', 'emote'] as const;
+  type CopyAnimAction = (typeof COPYANIM_ACTIONS)[number];
+  let copyAnimAction = $state<CopyAnimAction>('walk');
+  let copyAnimFacing = $state<'left' | 'right'>('left');
+  let planKeyAttempted = '';
+  let planSeq = 0;
 
   let playerFrame = $state(0);
   let playing = $state(true);
@@ -75,19 +93,36 @@
   const skeletons = Array.from({ length: 8 }, (_, i) => i);
 
   const selected = $derived(candidates.find((c) => c.id === selectedId) ?? null);
+  const spriteActive = $derived(active && mode === 'sprite');
   const currentStep = $derived(selected ? 3 : candidates.length > 0 || generating ? 2 : 1);
   const step1Locked = $derived(!!selected || generating || acting || !!result);
   const step2Locked = $derived(!!result || acting);
   const detectedIdleMode = $derived(detectIdleMode(prompt));
   const effectiveIdleMode = $derived<IdleMode>(idleModeOverride === 'auto' ? detectedIdleMode : idleModeOverride);
+  const EXPRESSION_OPTIONS = ['happy', 'sad', 'angry', 'surprised', 'laughing', 'sleepy', 'scared'] as const;
+  const EXPRESSION_SHEET_DEFAULT = ['happy', 'sad', 'angry', 'surprised'];
+  const TURNAROUND_VIEWS = ['front', 'left', 'right', 'back', 'three-quarter'];
   const motionOptions = $derived<MotionType[]>(
     objectType === 'character'
-      ? ['walk', 'hop', 'idle']
+      ? view === 'back'
+        ? ['walk', 'hop', 'idle', 'hurt', 'turnaround']
+        : ['walk', 'hop', 'idle', 'hurt', 'turnaround', 'expression']
       : objectType === 'item'
         ? ['idle', 'static']
         : detectedIdleMode !== 'body'
           ? ['static', 'idle']
           : ['static'],
+  );
+  const selectedPlan = $derived(motionSuggestions.find((p) => p.id === selectedPlanId) ?? null);
+  const usingCustomInput = $derived(customMotion.trim().length > 0);
+  const usingPlan = $derived(!!selectedPlan || usingCustomInput);
+  const hasAdvanced = $derived(
+    (motion !== 'static' && motion !== 'turnaround') || usingPlan,
+  );
+  const planKey = $derived(
+    selected && objectType === 'character'
+      ? `${selected.id}|${stripViewSuffix(prompt)}|${view}`
+      : '',
   );
 
   function detectIdleMode(text: string): IdleMode {
@@ -111,10 +146,53 @@
     return t('create.view.back');
   }
   function motionLabel(m: MotionType): string {
-    if (m === 'walk') return t('motion.walk');
-    if (m === 'hop') return t('motion.hop');
-    if (m === 'idle') return t('motion.idle');
-    return t('motion.static');
+    switch (m) {
+      case 'walk': return t('motion.walk');
+      case 'hop': return t('motion.hop');
+      case 'idle': return t('motion.idle');
+      case 'static': return t('motion.static');
+      case 'run': return t('motion.run');
+      case 'jump': return t('motion.jump');
+      case 'hurt': return t('motion.hurt');
+      case 'emote': return t('motion.emote');
+      case 'slash': return t('motion.slash');
+      case 'cast': return t('motion.cast');
+      case 'shoot': return t('motion.shoot');
+      case 'block': return t('motion.block');
+      case 'turnaround': return t('motion.turnaround');
+      case 'expression': return t('motion.expression');
+      default: return m;
+    }
+  }
+  function motionNote(m: MotionType): string {
+    switch (m) {
+      case 'idle': return t('motion.idleAuto', { mode: idleModeLabel(effectiveIdleMode) });
+      case 'walk': return t('motion.walkAuto');
+      case 'hop': return t('motion.hopAuto');
+      case 'run': return t('motion.runAuto');
+      case 'jump': return t('motion.jumpAuto');
+      case 'hurt': return t('motion.hurtAuto');
+      case 'emote': return t('motion.emoteAuto');
+      case 'slash': return t('motion.slashAuto');
+      case 'cast': return t('motion.castAuto');
+      case 'shoot': return t('motion.shootAuto');
+      case 'block': return t('motion.blockAuto');
+      case 'turnaround': return t('motion.turnaroundAuto');
+      case 'expression': return t('motion.expressionAuto');
+      default: return '';
+    }
+  }
+  function exprLabel(name: string): string {
+    switch (name) {
+      case 'happy': return t('expr.happy');
+      case 'sad': return t('expr.sad');
+      case 'angry': return t('expr.angry');
+      case 'surprised': return t('expr.surprised');
+      case 'sleepy': return t('expr.sleepy');
+      case 'laughing': return t('expr.laughing');
+      case 'scared': return t('expr.scared');
+      default: return name;
+    }
   }
   function idleModeLabel(m: IdleMode): string {
     if (m === 'float') return t('idle.mode.float');
@@ -161,6 +239,7 @@
   }
 
   function loadAttachedObject(obj: ObjectRecord): void {
+    mode = 'sprite';
     const cat = categoryFromObject(obj);
     const v = viewFromObject(obj);
     const base = stripViewSuffix(obj.prompt) || obj.prompt.trim();
@@ -170,8 +249,11 @@
     motion = defaultMotion(cat);
     advOpen = false;
     idleModeOverride = 'auto';
+    paletteLock = true;
+    hurtExpression = '';
     error = ''; cancelled = false; genPercent = 0; percent = 0; stage = ''; genStage = '';
     result = null; accepted = false;
+    resetPlanState();
     const id = obj.spriteId || `library-${obj.id}`;
     candidates = [{
       id,
@@ -206,6 +288,69 @@
   function clearOutputs(): void {
     candidates = []; selectedId = null; result = null; accepted = false; attached = null;
     error = ''; cancelled = false; genPercent = 0; percent = 0; stage = '';
+    resetPlanState();
+  }
+
+  function resetPlanState(): void {
+    planSeq += 1;
+    motionSuggestions = [];
+    planSource = '';
+    planning = false;
+    planStage = '';
+    planPercent = 0;
+    planError = '';
+    selectedPlanId = null;
+    customMotion = '';
+    planKeyAttempted = '';
+  }
+
+  function onPlanEvent(ev: EngineEvent): void {
+    if (ev.event === 'job.progress') {
+      planStage = ev.stage ? stageLabel(ev.stage) : '';
+      planPercent = ev.percent;
+    }
+  }
+
+  async function requestPlan(): Promise<void> {
+    const seq = ++planSeq;
+    planning = true; planError = ''; planStage = ''; planPercent = 0; planSource = '';
+    motionSuggestions = [];
+    selectedPlanId = null;
+    try {
+      const res = await engine.planMotion(
+        { prompt: stripViewSuffix(prompt), category: objectType, view, jobId: nextJob('plan') },
+        onPlanEvent,
+      );
+      if (seq !== planSeq) return;
+      motionSuggestions = res.actions ?? [];
+      planSource = res.source;
+    } catch (e) {
+      if (seq !== planSeq) return;
+      planError = errText(e);
+    } finally {
+      if (seq === planSeq) { planning = false; planStage = ''; planPercent = 0; }
+    }
+  }
+
+  $effect(() => {
+    const key = planKey;
+    if (!key || !spriteActive) return;
+    if (planKeyAttempted === key) return;
+    if (result || acting) return;
+    planKeyAttempted = key;
+    void requestPlan();
+  });
+
+  function selectPlan(plan: MotionActionPlan): void {
+    if (acting || !selected || result) return;
+    selectedPlanId = selectedPlanId === plan.id ? null : plan.id;
+    customMotion = '';
+    accepted = false; error = ''; stage = ''; percent = 0;
+  }
+
+  function onCustomMotionInput(): void {
+    if (selectedPlanId) selectedPlanId = null;
+    accepted = false; error = '';
   }
 
   function setObjectType(next: ObjectType): void {
@@ -237,13 +382,16 @@
   }
 
   function setMotion(next: MotionType): void {
-    if (acting || !selected || result || motion === next) return;
+    if (acting || !selected || result) return;
+    if (motion === next && !selectedPlanId && !customMotion.trim()) return;
     motion = next;
+    selectedPlanId = null;
+    customMotion = '';
     accepted = false; error = ''; stage = ''; percent = 0;
   }
 
   function handleGenerateShortcut(e: KeyboardEvent): void {
-    if (!active) return;
+    if (!spriteActive) return;
     if (e.key !== 'Enter' || e.altKey || e.shiftKey || !(e.metaKey || e.ctrlKey)) return;
     if (currentStep <= 2) {
       if (step1Locked || !prompt.trim()) return;
@@ -267,6 +415,7 @@
   async function handleGenerate(): Promise<void> {
     if (step1Locked || !prompt.trim()) return;
     generating = true; error = ''; cancelled = false; candidates = []; selectedId = null; result = null; accepted = false; attached = null;
+    resetPlanState();
     genStage = t('create.stage.loading'); genPercent = 0;
     try {
       candidates = await engine.generateSprites({
@@ -280,6 +429,7 @@
     result = null; accepted = false; error = ''; cancelled = false;
     if (selectedId === c.id) {
       selectedId = null;
+      resetPlanState();
       if (attached) {
         attached = null;
         candidates = [];
@@ -287,6 +437,7 @@
       return;
     }
     attached = null;
+    resetPlanState();
     selectedId = c.id;
   }
 
@@ -302,25 +453,79 @@
     acting = true; error = ''; cancelled = false; accepted = false;
     percent = 0; stage = t('create.stage.animating');
     const jobId = nextJob('motion');
-    const options: {
-      frames?: number;
-      facing?: 'left' | 'right';
-      method?: 'shear' | 'redraw';
-      kind?: 'auto' | 'biped' | 'quadruped';
-      idleMode?: IdleModeOpt;
-    } = {};
+    const options: NonNullable<AnimateRequest['options']> = { paletteLock };
     if (motion === 'walk') {
       options.frames = walkFrames; options.facing = facing; options.method = method; options.kind = kind;
     } else if (motion === 'hop') {
       options.frames = hopFrames; options.facing = facing; options.method = method;
     } else if (motion === 'idle') {
       options.frames = idleFrames; options.idleMode = idleModeOverride;
+    } else if (motion === 'hurt') {
+      options.facing = facing;
+      if (hurtExpression) options.expression = hurtExpression;
     }
+    const onCustomPlanEvent = (ev: EngineEvent): void => {
+      if (ev.event !== 'job.progress') return;
+      stage = ev.stage ? stageLabel(ev.stage) : t('create.stage.planning');
+      percent = Math.round((ev.percent ?? 0) * 0.12);
+    };
     try {
-      const r = await engine.animate({
+      const base = {
+        spriteId: selected.id,
+        seed: selected.seed,
+        spritePath: attached ? `${attached.dir}/source.png` : undefined,
+        prompt: captionText(), category: objectType, view,
+      };
+      let chosenPlan: MotionActionPlan | null = null;
+      if (objectType === 'character') {
+        const instruction = customMotion.trim();
+        if (instruction) {
+          stage = t('create.stage.planning'); percent = 1;
+          const planned = await engine.planMotion(
+            {
+              prompt: stripViewSuffix(prompt), category: objectType, view,
+              instruction, jobId: nextJob('plan'),
+            },
+            onCustomPlanEvent,
+          );
+          chosenPlan = planned.actions[0] ?? null;
+          if (!chosenPlan) throw new Error('Motion planning returned no action');
+          stage = t('create.stage.animating'); percent = 12;
+        } else if (selectedPlan) {
+          chosenPlan = selectedPlan;
+        }
+      }
+      let r: RenderResult;
+      if (chosenPlan) {
+        r = await engine.animate(
+          { ...base, motion: 'custom', options: { paletteLock, plan: chosenPlan }, jobId },
+          onActionEvent,
+        );
+      } else if (motion === 'turnaround') {
+        r = await engine.turnaround({ ...base, views: [...TURNAROUND_VIEWS], jobId }, onActionEvent);
+      } else if (motion === 'expression') {
+        r = await engine.expression({ ...base, expressions: [...EXPRESSION_SHEET_DEFAULT], paletteSnap: paletteLock, jobId }, onActionEvent);
+      } else {
+        r = await engine.animate({ ...base, motion, options, jobId }, onActionEvent);
+      }
+      percent = 100; result = r; playerFrame = 0; playing = true;
+    } catch (e) {
+      if (e instanceof EngineCancelledError) cancelled = true; else error = errText(e);
+    } finally { acting = false; stage = ''; }
+  }
+
+  async function handleCopyAnim(): Promise<void> {
+    if (acting || !selected || result) return;
+    acting = true; error = ''; cancelled = false; accepted = false;
+    percent = 0; stage = t('create.copyanim.generating');
+    const jobId = nextJob('copyanim');
+    const direction = view === 'front' ? 'down' : view === 'back' ? 'up' : copyAnimFacing;
+    try {
+      const r = await engine.copyAnim({
         spriteId: selected.id,
         spritePath: attached ? `${attached.dir}/source.png` : undefined,
-        prompt: captionText(), category: objectType, view, motion, options, jobId,
+        prompt: captionText(), category: objectType, view,
+        action: copyAnimAction, direction, paletteLock, jobId,
       }, onActionEvent);
       percent = 100; result = r; playerFrame = 0; playing = true;
     } catch (e) {
@@ -335,10 +540,11 @@
     error = ''; cancelled = false; genPercent = 0; percent = 0; stage = ''; genStage = '';
     advOpen = false; idleModeOverride = 'auto';
     motion = defaultMotion(objectType);
+    resetPlanState();
   }
 
   function resultTitle(r: RenderResult): string {
-    return `${objectName(r.objectId)} · ${actionName(r.actionKey)}`;
+    return `${objectName(r.objectId)} · ${r.custom ? r.action : actionName(r.actionKey)}`;
   }
 
   function handleReject(): void {
@@ -384,7 +590,7 @@
   }
 
   $effect(() => {
-    if (focusTick > 0) void focusActionable();
+    if (focusTick > 0 && spriteActive) void focusActionable();
   });
 
   function step(delta: number): void {
@@ -407,7 +613,7 @@
 
   $effect(() => {
     const r = result; const play = playing;
-    if (!r || !play || !active) return;
+    if (!r || !play || !spriteActive) return;
     const n = Math.max(1, r.qa.frames);
     const id = window.setInterval(() => { playerFrame = (playerFrame + 1) % n; }, Math.max(40, r.qa.frameMs));
     return () => window.clearInterval(id);
@@ -433,12 +639,22 @@
 
 <div class="studio">
   <header class="page-head">
-    <div><h1>{t('create.title')}</h1><p>{t('create.subtitle')}</p></div>
-    {#if currentStep > 1}
-      <button class="ghost" onclick={resetFlow} disabled={acting || saving}>{t('create.restart')}</button>
-    {/if}
+    <div>
+      <h1>{t('create.title')}</h1>
+      <p>{mode === 'packs' ? t('pack.subtitle') : t('create.subtitle')}</p>
+    </div>
+    <div class="head-tools">
+      <div class="seg mode-seg" role="group" aria-label={t('create.mode.label')}>
+        <button class={`seg-btn${mode === 'sprite' ? ' on' : ''}`} onclick={() => (mode = 'sprite')} aria-pressed={mode === 'sprite'}>{t('create.mode.sprite')}</button>
+        <button class={`seg-btn${mode === 'packs' ? ' on' : ''}`} onclick={() => (mode = 'packs')} aria-pressed={mode === 'packs'}>{t('create.mode.packs')}</button>
+      </div>
+      {#if mode === 'sprite' && currentStep > 1}
+        <button class="ghost" onclick={resetFlow} disabled={acting || saving}>{t('create.restart')}</button>
+      {/if}
+    </div>
   </header>
 
+  <div class="sprite-flow" hidden={mode !== 'sprite'}>
   {#if error}<div class="alert" role="alert">{error}</div>{/if}
   {#if cancelled}<div class="alert quiet">{t('create.cancelled')}</div>{/if}
 
@@ -571,24 +787,84 @@
           </div>
         {/if}
         <div class="action-card">
-          <div class="actions">
-            {#each motionOptions as m (m)}
-              <button class={`chip${motion === m ? ' on' : ''}`} onclick={() => setMotion(m)} aria-pressed={motion === m} disabled={acting}>{motionLabel(m)}</button>
-            {/each}
-          </div>
-          {#if motion === 'idle'}
-            <p class="auto-note">{t('motion.idleAuto', { mode: idleModeLabel(effectiveIdleMode) })}</p>
-          {:else if motion === 'walk'}
-            <p class="auto-note">{t('motion.walkAuto')}</p>
-          {:else if motion === 'hop'}
-            <p class="auto-note">{t('motion.hopAuto')}</p>
+          {#if objectType === 'character'}
+            <div class="suggest-block">
+              <div class="suggest-head">
+                <span>{t('create.suggest.title')}</span>
+                {#if planning}
+                  <span class="suggest-status">{planStage || t('create.suggest.planning')}{#if planPercent > 0} {planPercent}%{/if}</span>
+                {:else if planSource && motionSuggestions.length > 0}
+                  <span class="suggest-status">{planSource === 'llm' ? t('create.suggest.llm') : t('create.suggest.rules')}</span>
+                {/if}
+              </div>
+              {#if planning}
+                <div class="actions" aria-live="polite">
+                  {#each [1, 2, 3, 4] as _}<span class="chip skeleton-chip"></span>{/each}
+                </div>
+              {:else if motionSuggestions.length > 0}
+                <div class="actions">
+                  {#each motionSuggestions as plan (plan.id)}
+                    <button class={`chip${selectedPlan?.id === plan.id ? ' on' : ''}`} onclick={() => selectPlan(plan)} aria-pressed={selectedPlan?.id === plan.id} disabled={acting} title={plan.description}>{plan.label}</button>
+                  {/each}
+                </div>
+              {:else if planError}
+                <p class="plan-error">{planError}</p>
+              {:else}
+                <p class="auto-note">{t('create.suggest.empty')}</p>
+              {/if}
+              {#if selectedPlan && !usingCustomInput}
+                <p class="auto-note">{selectedPlan.description}</p>
+              {/if}
+            </div>
+            <div class="custom-motion">
+              <label for="custom-motion-input">{t('create.custom.title')}</label>
+              <input id="custom-motion-input" type="text" bind:value={customMotion} oninput={onCustomMotionInput} placeholder={t('create.custom.placeholder')} disabled={acting} />
+            </div>
+            <div class="base-motions">
+              <span class="base-label">{t('create.base.title')}</span>
+              <div class="actions">
+                {#each motionOptions as m (m)}
+                  <button class={`chip${!usingPlan && motion === m ? ' on' : ''}`} onclick={() => setMotion(m)} aria-pressed={!usingPlan && motion === m} disabled={acting}>{motionLabel(m)}</button>
+                {/each}
+              </div>
+              {#if !usingPlan && motionNote(motion)}
+                <p class="auto-note">{motionNote(motion)}</p>
+              {/if}
+            </div>
+            <div class="copyanim-trial">
+              <span class="base-label">{t('create.copyanim.title')}</span>
+              <div class="actions copyanim-row">
+                <select bind:value={copyAnimAction} disabled={acting} aria-label={t('create.copyanim.action')}>
+                  {#each COPYANIM_ACTIONS as a (a)}<option value={a}>{actionName(a)}</option>{/each}
+                </select>
+                {#if view === 'side'}
+                  <select bind:value={copyAnimFacing} disabled={acting} aria-label={t('create.opt.facing')}>
+                    <option value="left">{t('create.opt.facing.left')}</option>
+                    <option value="right">{t('create.opt.facing.right')}</option>
+                  </select>
+                {/if}
+                <button class="chip" onclick={handleCopyAnim} disabled={acting}>{t('create.copyanim.generate')}</button>
+              </div>
+              <p class="auto-note">{t('create.copyanim.hint')}</p>
+            </div>
+          {:else}
+            <div class="actions">
+              {#each motionOptions as m (m)}
+                <button class={`chip${motion === m ? ' on' : ''}`} onclick={() => setMotion(m)} aria-pressed={motion === m} disabled={acting}>{motionLabel(m)}</button>
+              {/each}
+            </div>
+            {#if motionNote(motion)}
+              <p class="auto-note">{motionNote(motion)}</p>
+            {/if}
           {/if}
           <div class="custom">
-            <button class="link adv-toggle" onclick={() => (advOpen = !advOpen)} aria-expanded={advOpen} disabled={acting}>
-              {advOpen ? t('create.advHide') : t('create.advShow')}
-            </button>
+            {#if hasAdvanced}
+              <button class="link adv-toggle" onclick={() => (advOpen = !advOpen)} aria-expanded={advOpen} disabled={acting}>
+                {advOpen ? t('create.advHide') : t('create.advShow')}
+              </button>
+            {/if}
             <button class="primary generate-btn" bind:this={animateBtnEl} onclick={handleAnimate} disabled={acting} aria-keyshortcuts="Meta+Enter Control+Enter" title={generateShortcut}>
-              <span>{acting ? t('create.generating') : (motion === 'static' ? t('create.buildStatic') : t('create.generateMotion'))}</span>
+              <span>{acting ? t('create.generating') : (usingCustomInput ? t('create.generateCustom') : ((!usingPlan && motion === 'static') ? t('create.buildStatic') : t('create.generateMotion')))}</span>
               {#if !acting}
                 <kbd class="btn-kbd" aria-hidden="true">
                   <span class="mod">{isMac ? '⌘' : 'Ctrl'}</span><span class="key">↵</span>
@@ -596,9 +872,10 @@
               {/if}
             </button>
           </div>
-          {#if advOpen}
+          {#if advOpen && hasAdvanced}
             <div class="advanced">
-              {#if motion === 'walk'}
+              {#if !usingPlan}
+                {#if motion === 'walk'}
                 <label><span>{t('create.opt.frames')}</span>
                   <select bind:value={walkFrames} disabled={acting}><option value={4}>4</option><option value={6}>6</option><option value={8}>8</option></select>
                 </label>
@@ -636,7 +913,19 @@
                 <label><span>{t('create.opt.frames')}</span>
                   <select bind:value={idleFrames} disabled={acting}><option value={2}>2</option><option value={3}>3</option><option value={4}>4</option></select>
                 </label>
+              {:else if motion === 'hurt'}
+                <label><span>{t('create.opt.expression')}</span>
+                  <select bind:value={hurtExpression} disabled={acting}>
+                    <option value="">{t('create.opt.expression.none')}</option>
+                    {#each EXPRESSION_OPTIONS as ex (ex)}<option value={ex}>{exprLabel(ex)}</option>{/each}
+                  </select>
+                </label>
+                <label><span>{t('create.opt.facing')}</span>
+                  <select bind:value={facing} disabled={acting}><option value="right">{t('create.opt.facing.right')}</option><option value="left">{t('create.opt.facing.left')}</option></select>
+                </label>
+                {/if}
               {/if}
+              <label><input type="checkbox" bind:checked={paletteLock} disabled={acting} /><span>{t('create.opt.paletteLock')}</span></label>
             </div>
           {/if}
         </div>
@@ -651,9 +940,18 @@
       <div class="empty-line">{t('create.motionEmpty')}</div>
     {/if}
   </section>
+  </div>
+
+  <div class="packs-flow" hidden={mode !== 'packs'}>
+    <PacksView active={active && mode === 'packs'} {onExported} {onOpenLibrary} />
+  </div>
 </div>
 
 <style>
+  .head-tools { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: flex-end; }
+  .mode-seg { border: 1px solid var(--line); }
+  .sprite-flow, .packs-flow { display: flex; flex-direction: column; gap: 18px; }
+  .sprite-flow[hidden], .packs-flow[hidden] { display: none; }
   .hint { font-weight: 400; color: var(--muted); font-size: 12px; }
   .step.locked { opacity: 0.62; }
   .step.locked .step-label { opacity: 0.9; }
@@ -759,6 +1057,22 @@
   .skeleton { background: linear-gradient(90deg, var(--panel) 25%, #e8ece6 37%, var(--panel) 63%); background-size: 400% 100%; animation: shimmer 1.2s ease infinite; }
 
   .auto-note { margin: 0; color: var(--muted); font-size: 11.5px; line-height: 1.45; }
+  .suggest-block { display: flex; flex-direction: column; gap: 7px; }
+  .suggest-head { display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--ink); font-weight: 650; }
+  .suggest-status { font-weight: 400; color: var(--muted); font-size: 11px; }
+  .skeleton-chip { width: 68px; height: 30px; border-color: transparent; pointer-events: none; background: linear-gradient(90deg, var(--panel) 25%, var(--panel-2) 50%, var(--panel) 75%); background-size: 200% 100%; animation: shimmer 1.2s infinite linear; }
+  @keyframes shimmer { to { background-position: -200% 0; } }
+  .plan-error { margin: 0; color: #b4523a; font-size: 11.5px; }
+  .custom-motion { display: flex; flex-direction: column; gap: 5px; padding-top: 2px; }
+  .custom-motion label, .base-label { font-size: 11.5px; color: var(--muted); }
+  .custom-motion input { height: 34px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); padding: 0 10px; font: inherit; font-size: 12px; color: var(--ink); outline: none; }
+  .custom-motion input:focus { border-color: var(--line-strong); box-shadow: var(--shadow); }
+  .custom-motion input::placeholder { color: var(--muted); opacity: 0.8; }
+  .base-motions { display: flex; flex-direction: column; gap: 7px; border-top: 1px solid var(--line); padding-top: 10px; }
+  .copyanim-trial { display: flex; flex-direction: column; gap: 6px; border-top: 1px dashed var(--line); padding-top: 10px; }
+  .copyanim-row { align-items: center; }
+  .copyanim-row select { height: 30px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); padding: 0 8px; font: inherit; font-size: 11.5px; color: var(--ink); }
+  .copyanim-row .chip { height: 30px; }
   .adv-toggle { align-self: center; }
   .action-card {
     background: var(--surface);
@@ -784,6 +1098,7 @@
   .chip.on { background: var(--accent-soft); color: var(--ink); font-weight: 650; box-shadow: inset 0 0 0 1px #bfe36f; }
   .chip.on:hover { background: #e6f3cb; color: var(--ink); }
   .custom { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .custom .generate-btn { margin-left: auto; }
   .advanced { display: flex; flex-wrap: wrap; gap: 8px 14px; border-top: 1px solid var(--line); padding-top: 10px; }
   .advanced label { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--muted); }
   .advanced select {

@@ -62,6 +62,16 @@ const PRISM_PATTERNS: &[&str] = &[
     "GEMMA_TERMS.md",
     "GEMMA_PROHIBITED_USE_POLICY.md",
 ];
+const PLANNER_PATTERNS: &[&str] = &[
+    "config.json",
+    "model.safetensors",
+    "tokenizer.json",
+    "tokenizer_config.json",
+    "added_tokens.json",
+    "special_tokens_map.json",
+    "generation_config.json",
+    "chat_template.jinja",
+];
 
 fn solstice_dep() -> Dependency {
     Dependency {
@@ -107,6 +117,17 @@ fn catalog() -> Vec<CatalogModel> {
             patterns: None,
             required: &["config.json", "model.safetensors", "palette.json"],
             dependency: Some(minilm_dep()),
+        },
+        CatalogModel {
+            category: "planner",
+            id: "qwen3-4b-instruct-2507-4bit",
+            name: "Qwen3 4B Instruct (MLX 4-bit)",
+            repo: "mlx-community/Qwen3-4B-Instruct-2507-4bit",
+            size_label: "~2.3 GB",
+            license: "Apache-2.0",
+            patterns: Some(PLANNER_PATTERNS),
+            required: &["config.json", "model.safetensors", "tokenizer.json", "tokenizer_config.json"],
+            dependency: None,
         },
     ]
 }
@@ -175,7 +196,7 @@ pub fn list_models(storage: &Storage) -> Vec<ModelCategory> {
     let active = read_active(storage);
     let all = catalog();
     let mut categories: Vec<ModelCategory> = Vec::new();
-    for cat in ["sprite"] {
+    for cat in ["sprite", "planner"] {
         let models = all
             .iter()
             .filter(|m| m.category == cat)
@@ -265,7 +286,7 @@ pub fn delete_model(storage: &Storage, category: &str, id: &str) -> Result<Vec<M
 /// (hard links when possible, copies otherwise) and pick a default active model.
 pub fn ensure_models(storage: &Storage) -> Result<(), String> {
     let root = models_dir(storage);
-    for sub in ["sprite", "text"] {
+    for sub in ["sprite", "text", "planner"] {
         let _ = fs::create_dir_all(root.join(sub));
     }
     let all = catalog();
@@ -287,7 +308,7 @@ pub fn ensure_models(storage: &Storage) -> Result<(), String> {
     let _guard = active_lock().lock().unwrap();
     let mut active = read_active(storage);
     let mut changed = false;
-    for cat in ["sprite"] {
+    for cat in ["sprite", "planner"] {
         let current_ok = active
             .get(cat)
             .and_then(|id| find_model(cat, id))
@@ -529,6 +550,7 @@ mod tests {
         let all = catalog();
         assert!(all.iter().any(|m| m.id == "solstice-62m-pixel-art"));
         assert!(all.iter().filter(|m| m.category == "sprite").count() >= 2);
+        assert!(all.iter().any(|m| m.category == "planner" && m.id == "qwen3-4b-instruct-2507-4bit"));
     }
 
     #[test]

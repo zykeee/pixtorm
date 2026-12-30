@@ -10,6 +10,15 @@ export interface Candidate {
   src: string;
 }
 
+export interface InbetweenMeta {
+  requested?: string;
+  method: 'neural' | 'deterministic' | 'none';
+  model: string;
+  inserted: number;
+  transitions?: number;
+  reason?: string;
+}
+
 export interface MotionPlan {
   name: string;
   loop: boolean;
@@ -19,6 +28,7 @@ export interface MotionPlan {
   keys: unknown[];
   effects?: unknown[];
   events?: unknown[];
+  inbetween?: InbetweenMeta | null;
   [key: string]: unknown;
 }
 
@@ -72,6 +82,8 @@ export type EngineEvent =
       stage: string;
       percent: number;
       message?: string;
+      asset_id?: string;
+      status?: string;
     }
   | { event: 'job.done'; job_id: string; result?: unknown }
   | { event: 'job.error'; job_id: string; error: string };
@@ -101,6 +113,74 @@ export interface ObjectRecord {
   dir: string;
   thumbSrc?: string;
   actions: ObjectAction[];
+  packId?: string;
+  packName?: string;
+  packType?: string;
+}
+
+export const PACK_TYPES = [
+  'character',
+  'animal',
+  'monster',
+  'item',
+  'weapon',
+  'armor',
+  'consumable',
+  'prop',
+  'plant',
+  'building',
+  'background',
+  'terrain',
+  'effect',
+  'vehicle',
+  'icon',
+] as const;
+
+export type PackType = (typeof PACK_TYPES)[number];
+
+export interface PackAssetPlan {
+  id: string;
+  name: string;
+  type: PackType;
+  category: string;
+  prompt: string;
+  view: 'front' | 'side' | 'back';
+}
+
+export interface PackPlanResponse {
+  source: 'llm' | 'rules';
+  name: string;
+  description: string;
+  world: string;
+  assets: PackAssetPlan[];
+  timingMs?: number;
+}
+
+export interface PackAssetGeneration {
+  id: string;
+  status: 'done' | 'error';
+  error?: string;
+  candidates: Candidate[];
+}
+
+export interface PackGenerateResponse {
+  assets: PackAssetGeneration[];
+  model?: string | null;
+  timingMs?: number;
+  parallel?: boolean;
+  batchSize?: number;
+  batches?: number;
+}
+
+export interface PackRecord {
+  id: string;
+  name: string;
+  description: string;
+  world: string;
+  createdAt: string;
+  updatedAt: string;
+  dir: string;
+  objectCount: number;
 }
 
 export interface StoragePaths {

@@ -1,4 +1,4 @@
-import type { ObjectRecord, StoragePaths } from '../types';
+import type { ObjectRecord, PackRecord, StoragePaths } from '../types';
 import {
   buildSheetJson,
   exportFileName,
@@ -7,7 +7,10 @@ import {
   type LibraryRequest,
   type PreviewAssetFile,
   type SavedExport,
+  type SavedPack,
+  type SavePackRequest,
   type StorageClient,
+  type UpdateObjectSourceRequest,
 } from './types';
 
 interface RustObjectRecord extends ObjectRecord {
@@ -20,6 +23,25 @@ interface RustSavedExport {
   dir: string;
   files: string[];
   saved_file: string;
+  message: string;
+}
+
+interface RustPackRow {
+  id: string;
+  name: string;
+  description: string;
+  world: string;
+  createdAt: string;
+  updatedAt: string;
+  dir: string;
+  object_count: number;
+}
+
+interface RustSavedPack {
+  pack_id: string;
+  object_ids: string[];
+  dir: string;
+  count: number;
   message: string;
 }
 
@@ -136,6 +158,64 @@ export class TauriStorage implements StorageClient {
 
   reveal(path: string): Promise<boolean> {
     return this.invoke<boolean>('reveal_path', { path });
+  }
+
+  async savePack(req: SavePackRequest): Promise<SavedPack> {
+    const assets = await Promise.all(
+      req.assets.map(async (asset) => ({
+        id: asset.id,
+        name: asset.name,
+        pack_type: asset.packType,
+        category: asset.category,
+        view: asset.view,
+        prompt: asset.prompt,
+        sprite_id: asset.spriteId,
+        source_png_b64: await fetchBase64(asset.sourceSrc),
+      })),
+    );
+    const res = await this.invoke<RustSavedPack>('save_pack', {
+      payload: {
+        name: req.name,
+        description: req.description,
+        world: req.world,
+        created_at: req.createdAt,
+        assets,
+      },
+    });
+    return {
+      packId: res.pack_id,
+      objectIds: res.object_ids,
+      dir: res.dir,
+      count: res.count,
+      message: res.message,
+      mode: 'tauri',
+    };
+  }
+
+  async listPacks(): Promise<PackRecord[]> {
+    const rows = await this.invoke<RustPackRow[]>('list_packs');
+    return rows.map((row) => ({
+      id: row.id,
+      name: row.name,
+      description: row.description,
+      world: row.world,
+      createdAt: row.createdAt,
+      updatedAt: row.updatedAt,
+      dir: row.dir,
+      objectCount: row.object_count,
+    }));
+  }
+
+  async updateObjectSource(req: UpdateObjectSourceRequest): Promise<ObjectRecord[]> {
+    const payload: Record<string, unknown> = {
+      object_id: req.objectId,
+      source_png_b64: await fetchBase64(req.sourceSrc),
+    };
+    if (req.prompt != null) payload.prompt = req.prompt;
+    if (req.view != null) payload.view = req.view;
+    if (req.spriteId != null) payload.sprite_id = req.spriteId;
+    const rows = await this.invoke<RustObjectRecord[]>('update_object_source', { payload });
+    return this.mapRows(rows);
   }
 
   async getActionAsset(

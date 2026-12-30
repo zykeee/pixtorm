@@ -3,6 +3,29 @@ export type PromptPreset = {
   prompt: string;
 };
 
+export const WORLD_PRESETS: string[] = [
+  'a cozy medieval village market with timber houses, a stone well, market stalls, barrels, crates and friendly townsfolk',
+  'a dark enchanted forest with glowing mushrooms, ancient trees, mossy stones, fireflies and a hidden forest shrine',
+  'a snowy mountain outpost with a wooden lodge, pine trees, campfires, fur-clad hunters, sleds and frozen supplies',
+  'a desert oasis trading post with sandstone buildings, palm trees, cloth tents, clay pots and traveling merchants',
+  'an underwater coral kingdom with colorful shells, seaweed, sunken chests, pearl beds and friendly sea creatures',
+  'a volcanic forge fortress with lava streams, iron anvils, obsidian rocks, weapon racks and fire spirits',
+  'a haunted graveyard at midnight with crooked tombstones, dead trees, glowing lanterns, bones and restless ghosts',
+  'a floating sky island with cloud bridges, ancient ruins, windmills, crystal shards and sky birds',
+  'a steampunk clockwork workshop with brass gears, pipes, boilers, tools, blueprint tables and small automatons',
+  'a pirate cove hideout with a beached ship, treasure chests, cannons, palm trees, rum barrels and skull flags',
+  'a mushroom fairy village with giant toadstool houses, tiny bridges, flower lanterns, acorns and woodland creatures',
+  'an icy crystal cavern with frozen waterfalls, gem clusters, icicles, explorer tents and frost critters',
+  'a post-apocalyptic desert settlement with rusted scrap huts, solar panels, water tanks, tools and scavengers',
+  'an ancient Egyptian tomb with sandy chambers, golden sarcophagi, hieroglyph walls, scarabs and buried treasure',
+  'a cyberpunk night market with neon signs, food stalls, vending machines, small drones, cables and street robots',
+  "a witch's cottage garden with a crooked hut, bubbling cauldrons, herbs, spell books, black cats and glowing jars",
+  'a lush oriental bamboo grove with a small pagoda, stone lanterns, a koi pond, tea sets and red maple leaves',
+  'a dwarf mine hall with ore veins, minecarts, pickaxes, glowing gems, anvils and treasure piles',
+  'a haunted pumpkin farm with scarecrows, jack-o-lanterns, corn stalks, wooden fences and spooky crows',
+  'a futuristic space station garden with hydroponic pods, plants, cargo crates, robots, consoles and star windows',
+];
+
 export const PROMPT_PRESETS: PromptPreset[] = [
   { type: 'character', prompt: 'a brave knight in silver armor holding a round shield' },
   { type: 'character', prompt: 'a female elf archer with a long bow and green cloak' },

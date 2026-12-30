@@ -8,6 +8,8 @@ use serde_json::{json, Value};
 pub enum Kind {
     Sprite,
     Solstice,
+    Planner,
+    CopyAnim,
 }
 
 impl Kind {
@@ -15,18 +17,24 @@ impl Kind {
         match self {
             Kind::Sprite => "sprite",
             Kind::Solstice => "solstice",
+            Kind::Planner => "planner",
+            Kind::CopyAnim => "copyanim",
         }
     }
     fn script(self) -> &'static str {
         match self {
             Kind::Sprite => "sprite_sidecar.py",
             Kind::Solstice => "solstice_sidecar.py",
+            Kind::Planner => "planner_sidecar.py",
+            Kind::CopyAnim => "copyanim_sidecar.py",
         }
     }
     fn env_var(self) -> &'static str {
         match self {
             Kind::Sprite => "PIXTORM_SPRITE_PYTHON",
             Kind::Solstice => "PIXTORM_SOLSTICE_PYTHON",
+            Kind::Planner => "PIXTORM_PLANNER_PYTHON",
+            Kind::CopyAnim => "PIXTORM_COPYANIM_PYTHON",
         }
     }
 }
@@ -129,6 +137,8 @@ pub struct Sidecars {
     py_dir: PathBuf,
     sprite: Option<Sidecar>,
     solstice: Option<Sidecar>,
+    planner: Option<Sidecar>,
+    copyanim: Option<Sidecar>,
 }
 
 impl Sidecars {
@@ -138,11 +148,11 @@ impl Sidecars {
             let root = PathBuf::from(root);
             let py_dir = root.join("py");
             if py_dir.is_dir() {
-                return Self { root, py_dir, sprite: None, solstice: None };
+                return Self { root, py_dir, sprite: None, solstice: None, planner: None, copyanim: None };
             }
         }
         let root = engine_dir.parent().map(Path::to_path_buf).unwrap_or(engine_dir.clone());
-        Self { root, py_dir: engine_dir.join("py"), sprite: None, solstice: None }
+        Self { root, py_dir: engine_dir.join("py"), sprite: None, solstice: None, planner: None, copyanim: None }
     }
 
     fn script_for(&self, kind: Kind) -> PathBuf {
@@ -186,6 +196,8 @@ impl Sidecars {
         let slot = match kind {
             Kind::Sprite => &mut self.sprite,
             Kind::Solstice => &mut self.solstice,
+            Kind::Planner => &mut self.planner,
+            Kind::CopyAnim => &mut self.copyanim,
         };
         if slot.is_none() {
             match Sidecar::spawn(kind, &python, &script, &self.root) {
