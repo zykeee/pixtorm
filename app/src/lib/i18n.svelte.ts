@@ -129,8 +129,6 @@ const zh = {
   'motion.cast': '施法',
   'motion.shoot': '射击',
   'motion.block': '格挡',
-  'motion.turnaround': '多视角',
-  'motion.expression': '表情表',
   'motion.runAuto': '参考原图生成左右跨步姿势并快速交替',
   'motion.jumpAuto': '参考原图生成下蹲与腾空收腿姿势，叠加上下位移',
   'motion.hurtAuto': '后仰位移与倾斜，叠加调色板锁定闪白（可选表情）',
@@ -139,15 +137,6 @@ const zh = {
   'motion.castAuto': '正面/侧面：参考原图生成抬手与施法发光姿势',
   'motion.shootAuto': '侧面：参考原图生成拉弓瞄准与放箭姿势',
   'motion.blockAuto': '正面/侧面：参考原图生成举盾防御姿势并加入呼吸起伏',
-  'motion.turnaroundAuto': '以当前精灵为正面参考生成 front / left / right / back / three-quarter 视图',
-  'motion.expressionAuto': '生成 happy / sad / angry / surprised 表情帧，保留身体与配色；实验性',
-  'expr.happy': '开心',
-  'expr.sad': '悲伤',
-  'expr.angry': '生气',
-  'expr.surprised': '惊讶',
-  'expr.sleepy': '困倦',
-  'expr.laughing': '大笑',
-  'expr.scared': '害怕',
   'idle.mode.body': '呼吸',
   'idle.mode.float': '漂浮',
   'idle.mode.flame': '火焰跳动',
@@ -167,8 +156,6 @@ const zh = {
   'create.opt.idleMode': '待机效果',
   'create.opt.idleMode.auto': '自动',
   'create.opt.paletteLock': '锁定调色板',
-  'create.opt.expression': '表情',
-  'create.opt.expression.none': '无',
   'create.stage.loading': '加载模型',
   'create.stage.sampling': '生成中',
   'create.stage.saving': '保存中',
@@ -291,7 +278,7 @@ const zh = {
   'models.status.not_installed': '未安装',
   'models.status.missing': '未安装',
   'models.slot.sprite': '静态精灵',
-  'models.notes.worker': 'Pixtorm 本地生成精灵、动作配方、多视角与表情表；无云端服务，VFX 尚未接入。',
+  'models.notes.worker': 'Pixtorm 本地生成精灵、素材包、动作配方与自定义动作；无云端服务，VFX 尚未接入。',
 } as const;
 
 type MessageKey = keyof typeof zh;
@@ -422,8 +409,6 @@ const en: Record<MessageKey, string> = {
   'motion.cast': 'Cast',
   'motion.shoot': 'Shoot',
   'motion.block': 'Block',
-  'motion.turnaround': 'Turnaround',
-  'motion.expression': 'Expressions',
   'motion.runAuto': 'Reference-guided left/right stride poses alternating at a fast cadence',
   'motion.jumpAuto': 'Reference-guided crouch and tucked airborne poses with a vertical arc',
   'motion.hurtAuto': 'Recoil shift/tilt with a palette-locked flash (optional expression)',
@@ -432,15 +417,6 @@ const en: Record<MessageKey, string> = {
   'motion.castAuto': 'Front/side view: reference-guided raised-hand and spell-release poses',
   'motion.shootAuto': 'Side view: reference-guided aim and arrow-release poses',
   'motion.blockAuto': 'Front/side view: reference-guided shield-up guard pose with a breathing bob',
-  'motion.turnaroundAuto': 'Uses the selected sprite as front anchor to draw front / left / right / back / three-quarter views',
-  'motion.expressionAuto': 'Draws happy / sad / angry / surprised expression frames; body and palette preserved; experimental',
-  'expr.happy': 'Happy',
-  'expr.sad': 'Sad',
-  'expr.angry': 'Angry',
-  'expr.surprised': 'Surprised',
-  'expr.sleepy': 'Sleepy',
-  'expr.laughing': 'Laughing',
-  'expr.scared': 'Scared',
   'idle.mode.body': 'Breathing',
   'idle.mode.float': 'Float',
   'idle.mode.flame': 'Flame flicker',
@@ -460,8 +436,6 @@ const en: Record<MessageKey, string> = {
   'create.opt.idleMode': 'Idle effect',
   'create.opt.idleMode.auto': 'Auto',
   'create.opt.paletteLock': 'Palette lock',
-  'create.opt.expression': 'Expression',
-  'create.opt.expression.none': 'None',
   'create.stage.loading': 'Loading model',
   'create.stage.sampling': 'Generating',
   'create.stage.saving': 'Saving',
@@ -584,7 +558,7 @@ const en: Record<MessageKey, string> = {
   'models.status.not_installed': 'Not installed',
   'models.status.missing': 'Not installed',
   'models.slot.sprite': 'Static sprite',
-  'models.notes.worker': 'Pixtorm generates sprites, motion recipes, turnarounds and expression sheets locally; no cloud services or VFX emitters.',
+  'models.notes.worker': 'Pixtorm generates sprites, Packs, motion recipes and custom motions locally; no cloud services or VFX emitters.',
 };
 
 function initialLocale(): Locale {
@@ -826,7 +800,6 @@ export function stageLabel(stage: string): string {
   if (stage.includes('Generating candidates') || stage.includes('生成候选')) return '生成候选中';
   if (stage.includes('Generating motion') || stage.includes('生成动作') || stage.includes('生成动画')) return '生成动作中';
   if (stage.includes('Generating views') || stage.includes('生成多视角')) return '生成多视角中';
-  if (stage.includes('Generating expressions') || stage.includes('生成表情')) return '生成表情中';
   if (stage.includes('Saving motion') || stage.includes('保存动作') || stage.includes('保存动画')) return '保存动作中';
   if (stage.includes('Expression ')) return stage.replace('Expression ', '表情 ');
   if (stage.includes('Leg redraw')) return stage.replace('Leg redraw', '腿部重绘');

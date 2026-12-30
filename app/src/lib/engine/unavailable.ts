@@ -9,13 +9,11 @@ import type {
   AnimateRequest,
   EngineClient,
   EventHandler,
-  ExpressionRequest,
   GenerateSpritesRequest,
   MotionPlanRequest,
   MotionPlanResponse,
   PackGenerateRequest,
   PackPlanRequest,
-  TurnaroundRequest,
 } from './types';
 
 const MESSAGE = 'The real engine worker only runs inside the desktop app. Start it with `pnpm tauri dev` (or the packaged app).';
@@ -58,14 +56,6 @@ export class UnavailableEngine implements EngineClient {
   }
 
   animate(_req: AnimateRequest, onEvent?: EventHandler): Promise<RenderResult> {
-    return this.fail(onEvent);
-  }
-
-  turnaround(_req: TurnaroundRequest, onEvent?: EventHandler): Promise<RenderResult> {
-    return this.fail(onEvent);
-  }
-
-  expression(_req: ExpressionRequest, onEvent?: EventHandler): Promise<RenderResult> {
     return this.fail(onEvent);
   }
 

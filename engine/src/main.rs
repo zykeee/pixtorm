@@ -123,7 +123,7 @@ fn status_json() -> Value {
             { "slot": "Static sprite generation", "id": "Solstice 62M + Prism 60M", "status": model_status(solstice_model_dir().is_some() && solstice_text_dir().is_some()) },
             { "slot": "Motion planning", "id": "Qwen3 4B (MLX)", "status": model_status(planner_model_dir().is_some()) }
         ],
-        "notes": "Pixtorm generates sprites, planned motion, turnarounds and expression sheets locally; no cloud services or VFX emitters.",
+        "notes": "Pixtorm generates sprites, Packs, motion recipes and custom motions locally; no cloud services or VFX emitters.",
         "name": "pixtorm-engine",
         "runtime": "rust",
         "deterministic_core": true,
@@ -366,91 +366,6 @@ fn handle(
             }
             Ok(res)
         }
-        "solstice.turnaround" => {
-            let sp = resolve_sprite(params)?;
-            if !sp.exists() {
-                return Err((-32000, format!("sprite not found: {}", sp.display())));
-            }
-            let prompt = params.get("prompt").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
-            if prompt.is_empty() {
-                return Err((-32602, "prompt required".into()));
-            }
-            let model_dir = solstice_model_dir()
-                .ok_or_else(|| (-32001, "Solstice 62M is not installed. Download it from the Models page.".to_string()))?;
-            let text_dir = solstice_text_dir()
-                .ok_or_else(|| (-32001, "Solstice Prism 60M text encoder is not installed.".to_string()))?;
-            let out_dir = params
-                .get("out_dir")
-                .and_then(|v| v.as_str())
-                .map(PathBuf::from)
-                .unwrap_or_else(|| home_dir().join("cache").join("render").join(safe_name(job_id)));
-            let turn_params = json!({
-                "sprite_path": sp.to_string_lossy(),
-                "prompt": prompt,
-                "views": params.get("views").cloned().unwrap_or(Value::Null),
-                "window_end": params.get("window_end").cloned().unwrap_or(Value::Null),
-                "mirror": params.get("mirror").and_then(|v| v.as_bool()).unwrap_or(true),
-                "reroll": params.get("reroll").and_then(|v| v.as_str()).unwrap_or(""),
-                "frame_ms": params.get("frame_ms").cloned().unwrap_or(Value::Null),
-                "seed": params.get("seed").and_then(|v| v.as_u64()).unwrap_or_else(|| (stamp() % 100000) as u64),
-                "out_dir": out_dir.to_string_lossy(),
-                "model_dir": model_dir.to_string_lossy(),
-                "text_dir": text_dir.to_string_lossy(),
-            });
-            let mut res = sidecars.call(
-                Kind::Solstice,
-                "solstice.turnaround",
-                turn_params,
-                |notify| emit_sidecar_progress(out, job_id, notify),
-            )?;
-            if let Some(map) = res.as_object_mut() {
-                map.insert("sprite_path".into(), json!(sp.to_string_lossy()));
-            }
-            Ok(res)
-        }
-        "solstice.expression" => {
-            let sp = resolve_sprite(params)?;
-            if !sp.exists() {
-                return Err((-32000, format!("sprite not found: {}", sp.display())));
-            }
-            let prompt = params.get("prompt").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
-            if prompt.is_empty() {
-                return Err((-32602, "prompt required".into()));
-            }
-            let model_dir = solstice_model_dir()
-                .ok_or_else(|| (-32001, "Solstice 62M is not installed. Download it from the Models page.".to_string()))?;
-            let text_dir = solstice_text_dir()
-                .ok_or_else(|| (-32001, "Solstice Prism 60M text encoder is not installed.".to_string()))?;
-            let out_dir = params
-                .get("out_dir")
-                .and_then(|v| v.as_str())
-                .map(PathBuf::from)
-                .unwrap_or_else(|| home_dir().join("cache").join("render").join(safe_name(job_id)));
-            let expr_params = json!({
-                "sprite_path": sp.to_string_lossy(),
-                "prompt": prompt,
-                "expressions": params.get("expressions").cloned().unwrap_or(Value::Null),
-                "method": params.get("method").and_then(|v| v.as_str()).unwrap_or("reference"),
-                "head_fraction": params.get("head_fraction").cloned().unwrap_or(Value::Null),
-                "threshold": params.get("threshold").cloned().unwrap_or(Value::Null),
-                "palette_snap": params.get("palette_snap").and_then(|v| v.as_bool()).unwrap_or(true),
-                "frame_ms": params.get("frame_ms").cloned().unwrap_or(Value::Null),
-                "seed": params.get("seed").and_then(|v| v.as_u64()).unwrap_or_else(|| (stamp() % 100000) as u64),
-                "out_dir": out_dir.to_string_lossy(),
-                "model_dir": model_dir.to_string_lossy(),
-                "text_dir": text_dir.to_string_lossy(),
-            });
-            let mut res = sidecars.call(
-                Kind::Solstice,
-                "solstice.expression",
-                expr_params,
-                |notify| emit_sidecar_progress(out, job_id, notify),
-            )?;
-            if let Some(map) = res.as_object_mut() {
-                map.insert("sprite_path".into(), json!(sp.to_string_lossy()));
-            }
-            Ok(res)
-        }
         "motion.plan" => {
             let prompt = params.get("prompt").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
             if prompt.is_empty() {
@@ -538,8 +453,6 @@ fn progress_meta(method: &str) -> Option<(&'static str, &'static str)> {
         "pack.plan" => Some(("Planning pack", "Pack planner")),
         "pack.generate" => Some(("Generating pack", "Static sprites")),
         "solstice.animate" => Some(("Generating motion", "Solstice 62M")),
-        "solstice.turnaround" => Some(("Generating views", "Solstice 62M")),
-        "solstice.expression" => Some(("Generating expressions", "Solstice 62M")),
         _ => None,
     }
 }

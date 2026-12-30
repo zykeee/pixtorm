@@ -115,8 +115,6 @@ pub const METHOD_SPRITE_GENERATE: &str = "sprite.generate";
 pub const METHOD_PACK_PLAN: &str = "pack.plan";
 pub const METHOD_PACK_GENERATE: &str = "pack.generate";
 pub const METHOD_ANIMATE: &str = "solstice.animate";
-pub const METHOD_TURNAROUND: &str = "solstice.turnaround";
-pub const METHOD_EXPRESSION: &str = "solstice.expression";
 pub const METHOD_MOTION_PLAN: &str = "motion.plan";
 pub const METHOD_JOB_CANCEL: &str = "job.cancel";
 

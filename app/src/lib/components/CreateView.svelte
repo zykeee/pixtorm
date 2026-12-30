@@ -3,7 +3,7 @@
   import { FRAME_SIZE, FRAME_STRIDE } from '../demoData';
   import { PROMPT_PRESETS } from '../promptPresets';
   import { EngineCancelledError, engine } from '../engine';
-  import type { AnimateRequest, MotionActionPlan, MotionType } from '../engine/types';
+  import type { AnimateMotion, AnimateRequest, MotionActionPlan, MotionType } from '../engine/types';
   import { actionName, errorText, objectName, stageLabel, t } from '../i18n.svelte';
   import { storage } from '../storage';
   import type { Candidate, EngineEvent, ObjectRecord, RenderResult } from '../types';
@@ -51,7 +51,6 @@
   let kind = $state<'auto' | 'biped' | 'quadruped'>('auto');
   let idleModeOverride = $state<IdleModeOpt>('auto');
   let paletteLock = $state(true);
-  let hurtExpression = $state('');
   let acting = $state(false);
   let stage = $state('');
   let percent = $state(0);
@@ -86,14 +85,9 @@
   const step2Locked = $derived(!!result || acting);
   const detectedIdleMode = $derived(detectIdleMode(prompt));
   const effectiveIdleMode = $derived<IdleMode>(idleModeOverride === 'auto' ? detectedIdleMode : idleModeOverride);
-  const EXPRESSION_OPTIONS = ['happy', 'sad', 'angry', 'surprised', 'laughing', 'sleepy', 'scared'] as const;
-  const EXPRESSION_SHEET_DEFAULT = ['happy', 'sad', 'angry', 'surprised'];
-  const TURNAROUND_VIEWS = ['front', 'left', 'right', 'back', 'three-quarter'];
   const motionOptions = $derived<MotionType[]>(
     objectType === 'character'
-      ? view === 'back'
-        ? ['walk', 'hop', 'idle', 'hurt', 'turnaround']
-        : ['walk', 'hop', 'idle', 'hurt', 'turnaround', 'expression']
+      ? ['walk', 'hop', 'idle', 'hurt']
       : objectType === 'item'
         ? ['idle', 'static']
         : detectedIdleMode !== 'body'
@@ -102,9 +96,7 @@
   );
   const usingCustomInput = $derived(customMotion.trim().length > 0);
   const usingPlan = $derived(usingCustomInput);
-  const hasAdvanced = $derived(
-    (motion !== 'static' && motion !== 'turnaround') || usingPlan,
-  );
+  const hasAdvanced = $derived(motion !== 'static' || usingPlan);
 
   function detectIdleMode(text: string): IdleMode {
     const p = text.toLowerCase();
@@ -140,8 +132,6 @@
       case 'cast': return t('motion.cast');
       case 'shoot': return t('motion.shoot');
       case 'block': return t('motion.block');
-      case 'turnaround': return t('motion.turnaround');
-      case 'expression': return t('motion.expression');
       default: return m;
     }
   }
@@ -158,21 +148,7 @@
       case 'cast': return t('motion.castAuto');
       case 'shoot': return t('motion.shootAuto');
       case 'block': return t('motion.blockAuto');
-      case 'turnaround': return t('motion.turnaroundAuto');
-      case 'expression': return t('motion.expressionAuto');
       default: return '';
-    }
-  }
-  function exprLabel(name: string): string {
-    switch (name) {
-      case 'happy': return t('expr.happy');
-      case 'sad': return t('expr.sad');
-      case 'angry': return t('expr.angry');
-      case 'surprised': return t('expr.surprised');
-      case 'sleepy': return t('expr.sleepy');
-      case 'laughing': return t('expr.laughing');
-      case 'scared': return t('expr.scared');
-      default: return name;
     }
   }
   function idleModeLabel(m: IdleMode): string {
@@ -231,7 +207,6 @@
     advOpen = false;
     idleModeOverride = 'auto';
     paletteLock = true;
-    hurtExpression = '';
     error = ''; cancelled = false; genPercent = 0; percent = 0; stage = ''; genStage = '';
     result = null; accepted = false;
     resetCustomMotion();
@@ -388,7 +363,6 @@
       options.frames = idleFrames; options.idleMode = idleModeOverride;
     } else if (motion === 'hurt') {
       options.facing = facing;
-      if (hurtExpression) options.expression = hurtExpression;
     }
     const onCustomPlanEvent = (ev: EngineEvent): void => {
       if (ev.event !== 'job.progress') return;
@@ -425,12 +399,8 @@
           { ...base, motion: 'custom', options: { paletteLock, plan: chosenPlan }, jobId },
           onActionEvent,
         );
-      } else if (motion === 'turnaround') {
-        r = await engine.turnaround({ ...base, views: [...TURNAROUND_VIEWS], jobId }, onActionEvent);
-      } else if (motion === 'expression') {
-        r = await engine.expression({ ...base, expressions: [...EXPRESSION_SHEET_DEFAULT], paletteSnap: paletteLock, jobId }, onActionEvent);
       } else {
-        r = await engine.animate({ ...base, motion, options, jobId }, onActionEvent);
+        r = await engine.animate({ ...base, motion: motion as AnimateMotion, options, jobId }, onActionEvent);
       }
       percent = 100; result = r; playerFrame = 0; playing = true;
     } catch (e) {
@@ -775,12 +745,6 @@
                   <select bind:value={idleFrames} disabled={acting}><option value={2}>2</option><option value={3}>3</option><option value={4}>4</option></select>
                 </label>
               {:else if motion === 'hurt'}
-                <label><span>{t('create.opt.expression')}</span>
-                  <select bind:value={hurtExpression} disabled={acting}>
-                    <option value="">{t('create.opt.expression.none')}</option>
-                    {#each EXPRESSION_OPTIONS as ex (ex)}<option value={ex}>{exprLabel(ex)}</option>{/each}
-                  </select>
-                </label>
                 <label><span>{t('create.opt.facing')}</span>
                   <select bind:value={facing} disabled={acting}><option value="right">{t('create.opt.facing.right')}</option><option value="left">{t('create.opt.facing.left')}</option></select>
                 </label>

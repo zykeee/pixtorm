@@ -115,36 +115,6 @@ export interface AnimateRequest {
   jobId: string;
 }
 
-export interface TurnaroundRequest {
-  spriteId: string;
-  spritePath?: string;
-  prompt: string;
-  category: 'character' | 'item' | 'scene';
-  view: 'front' | 'side' | 'back';
-  views?: string[];
-  windowEnd?: number;
-  mirror?: boolean;
-  reroll?: string;
-  frameMs?: number;
-  seed?: number;
-  jobId: string;
-}
-
-export interface ExpressionRequest {
-  spriteId: string;
-  spritePath?: string;
-  prompt: string;
-  category: 'character' | 'item' | 'scene';
-  view: 'front' | 'side' | 'back';
-  expressions?: string[];
-  method?: 'reference' | 'inpaint' | 'flowedit';
-  headFraction?: number;
-  paletteSnap?: boolean;
-  frameMs?: number;
-  seed?: number;
-  jobId: string;
-}
-
 /**
  * Single abstraction shared by the Tauri stdio JSON-RPC Engine Worker
  * (routed through Tauri `engine_call`) and the browser unavailable fallback.
@@ -157,8 +127,6 @@ export interface EngineClient {
   planPack(req: PackPlanRequest, onEvent?: EventHandler): Promise<PackPlanResponse>;
   generatePack(req: PackGenerateRequest, onEvent?: EventHandler): Promise<PackGenerateResponse>;
   animate(req: AnimateRequest, onEvent?: EventHandler): Promise<RenderResult>;
-  turnaround(req: TurnaroundRequest, onEvent?: EventHandler): Promise<RenderResult>;
-  expression(req: ExpressionRequest, onEvent?: EventHandler): Promise<RenderResult>;
   cancel(jobId: string): Promise<boolean>;
 }
 

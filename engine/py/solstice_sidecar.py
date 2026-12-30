@@ -27,7 +27,6 @@ from pack_common import batch_assets, split_batch
 TEMPLATE = "pixel art, 32px, <caption>"
 WALK_FRAMES = {4, 6, 8}
 IDLE_MODES = {"auto", "body", "float", "flame", "liquid", "sway"}
-EXPRESSION_EXPERIMENTAL = True
 
 _text = None
 _models: dict[str, object] = {}
@@ -560,176 +559,6 @@ def handle_animate(params: dict, emit) -> dict:
     return response
 
 
-def handle_turnaround(params: dict, emit) -> dict:
-    from pixelart import turnaround as ta
-
-    import recipe_ops as ops
-
-    prompt = str(params.get("prompt") or "").strip()
-    if not prompt:
-        raise ValueError("prompt is required for turnaround")
-    out_raw = str(params.get("out_dir") or "").strip()
-    if not out_raw:
-        raise ValueError("out_dir is required")
-    out_dir = Path(out_raw).expanduser()
-    base = _load_sprite(params)
-    views_raw = params.get("views")
-    if isinstance(views_raw, (list, tuple)):
-        views_text = ",".join(str(v) for v in views_raw)
-    elif isinstance(views_raw, str) and views_raw.strip():
-        views_text = views_raw
-    else:
-        views_text = ",".join(ta.ORDER)
-    picked = ta.parse_views(views_text)
-    reroll = str(params.get("reroll") or "")
-    ta.parse_rerolls(reroll)
-    mirror = _get_bool(params, "mirror", True)
-    window_end = _get_float(params, "window_end", 0.6)
-    seed = _get_int(params, "seed", 0)
-    frame_ms = max(40, min(5000, _get_int(params, "frame_ms", 350)))
-
-    t0 = time.time()
-    ctx = _build_context(params, emit)
-    emit({"stage": "Generating views", "percent": 10, "message": ", ".join(picked)})
-
-    def on_progress(i: int, total: int) -> None:
-        percent = 10 + int(78 * i / max(1, total))
-        emit({"stage": "Generating views", "percent": percent, "message": ", ".join(picked)})
-
-    frames_by_view, picked = ops.turnaround_views(
-        ctx, base, prompt, picked, seed, window_end=window_end, mirror=mirror,
-        reroll=reroll, progress=on_progress,
-    )
-    frames = [frames_by_view[v] for v in picked]
-    info = ", ".join(picked)
-
-    emit({"stage": "Saving motion", "percent": 92, "message": "turnaround"})
-    frame_paths, strip_path, gif_path = save_outputs(frames, out_dir, frame_ms=frame_ms)
-    elapsed_ms = (time.time() - t0) * 1000.0
-    print(f"[solstice-sidecar] turnaround -> {info}, {len(frames)} views in {elapsed_ms:.0f}ms",
-          file=sys.stderr, flush=True)
-    return {
-        "frames": frame_paths,
-        "frame_count": len(frames),
-        "strip_path": strip_path,
-        "gif_path": gif_path,
-        "frame_ms": frame_ms,
-        "duration_ms": frame_ms * len(frames),
-        "motion": "turnaround",
-        "info": info,
-        "mode": "turnaround",
-        "loop": True,
-        "experimental": False,
-        "palette_lock": False,
-        "timing_ms": round(elapsed_ms, 1),
-        "views": list(picked),
-        "labels": info,
-        "recipe": {
-            "id": "turnaround",
-            "strategy": "turnaround",
-            "views": list(picked),
-            "window_end": window_end,
-            "mirror": bool(mirror),
-            "loop": True,
-            "experimental": False,
-            "palette_lock": False,
-        },
-    }
-
-
-def handle_expression(params: dict, emit) -> dict:
-    from pixelart import expressions as ex
-
-    import recipe_ops as ops
-
-    prompt = str(params.get("prompt") or "").strip()
-    if not prompt:
-        raise ValueError("prompt is required for expression")
-    out_raw = str(params.get("out_dir") or "").strip()
-    if not out_raw:
-        raise ValueError("out_dir is required")
-    out_dir = Path(out_raw).expanduser()
-    base = _load_sprite(params)
-    raw = params.get("expressions")
-    if isinstance(raw, (list, tuple)):
-        parts = [str(v) for v in raw]
-    else:
-        parts = str(raw or "happy,sad,angry,surprised").split(",")
-    names = []
-    for part in parts:
-        name = " ".join(part.strip().lower().split())
-        if not name:
-            continue
-        if name not in ex.EXPRESSIONS:
-            raise ValueError(
-                f"unknown expression '{name}'; use {', '.join(e for e in ex.EXPRESSIONS if e != 'neutral')}"
-            )
-        if name == "neutral":
-            raise ValueError("expression sheet draws non-neutral expressions; the source sprite is the neutral frame")
-        if name not in names:
-            names.append(name)
-    if not names:
-        raise ValueError("expressions needs at least one expression")
-    method = str(params.get("method") or "reference").strip().lower()
-    if method not in ex.METHODS:
-        raise ValueError(f"expression method must be one of {', '.join(ex.METHODS)}")
-    head = _get_float(params, "head_fraction", 0.0)
-    threshold = params.get("threshold")
-    threshold = float(threshold) if threshold not in (None, "") else None
-    snap = _get_bool(params, "palette_snap", _get_bool(params, "palette_lock", True))
-    seed = _get_int(params, "seed", 0)
-    frame_ms = max(40, min(5000, _get_int(params, "frame_ms", 350)))
-
-    t0 = time.time()
-    ctx = _build_context(params, emit)
-    emit({"stage": "Generating expressions", "percent": 10, "message": ", ".join(names)})
-
-    def on_progress(i: int, total: int) -> None:
-        percent = 10 + int(78 * i / max(1, total))
-        emit({"stage": "Generating expressions", "percent": percent, "message": ", ".join(names)})
-
-    out = ops.expression_sheet(
-        ctx, base, prompt, names, seed, method=method, head=head, threshold=threshold,
-        snap=snap, progress=on_progress,
-    )
-    frames = [frame for frame in out["frames"]]
-    info = ", ".join(names)
-
-    emit({"stage": "Saving motion", "percent": 92, "message": "expression"})
-    frame_paths, strip_path, gif_path = save_outputs(frames, out_dir, frame_ms=frame_ms)
-    elapsed_ms = (time.time() - t0) * 1000.0
-    print(f"[solstice-sidecar] expression -> {info}, {len(frames)} frames in {elapsed_ms:.0f}ms",
-          file=sys.stderr, flush=True)
-    face = np.asarray(out.get("face", np.zeros((32, 32), bool)), bool)
-    return {
-        "frames": frame_paths,
-        "frame_count": len(frames),
-        "strip_path": strip_path,
-        "gif_path": gif_path,
-        "frame_ms": frame_ms,
-        "duration_ms": frame_ms * len(frames),
-        "motion": "expression",
-        "info": info,
-        "mode": "expression",
-        "loop": True,
-        "experimental": EXPRESSION_EXPERIMENTAL,
-        "palette_lock": bool(snap),
-        "timing_ms": round(elapsed_ms, 1),
-        "expressions": list(names),
-        "face_pixels": int(face.sum()),
-        "recipe": {
-            "id": "expression",
-            "strategy": "expression_sheet",
-            "expressions": list(names),
-            "method": method,
-            "head_fraction": head,
-            "loop": True,
-            "experimental": EXPRESSION_EXPERIMENTAL,
-            "palette_lock": bool(snap),
-        },
-    }
-
-
 def handle(method: str, params: dict, emit):
     if method == "sprite.generate":
         return handle_sprite_generate(params, emit)
@@ -737,10 +566,6 @@ def handle(method: str, params: dict, emit):
         return handle_pack_generate(params, emit)
     if method == "solstice.animate":
         return handle_animate(params, emit)
-    if method == "solstice.turnaround":
-        return handle_turnaround(params, emit)
-    if method == "solstice.expression":
-        return handle_expression(params, emit)
     if method == "ping":
         return {"ok": True}
     raise ValueError(f"unknown method: {method}")

@@ -12,13 +12,11 @@ import type {
   AnimateRequest,
   EngineClient,
   EventHandler,
-  ExpressionRequest,
   GenerateSpritesRequest,
   MotionPlanRequest,
   MotionPlanResponse,
   PackGenerateRequest,
   PackPlanRequest,
-  TurnaroundRequest,
 } from './types';
 
 export function isTauriRuntime(): boolean {
@@ -137,42 +135,6 @@ export class TauriEngineClient implements EngineClient {
     if (o.inbetween != null) params.inbetween = o.inbetween;
     if (o.plan) params.pose_plan = o.plan;
     return this.finishRender(await this.call<RenderResult>('solstice.animate', params, req.jobId, onEvent));
-  }
-
-  async turnaround(req: TurnaroundRequest, onEvent?: EventHandler): Promise<RenderResult> {
-    const params: Record<string, unknown> = {
-      sprite_id: req.spriteId,
-      prompt: req.prompt,
-      category: req.category,
-      view: req.view,
-      job_id: req.jobId,
-    };
-    if (req.spritePath) params.sprite_path = req.spritePath;
-    if (req.views) params.views = req.views;
-    if (req.windowEnd != null) params.window_end = req.windowEnd;
-    if (req.mirror != null) params.mirror = req.mirror;
-    if (req.reroll) params.reroll = req.reroll;
-    if (req.frameMs != null) params.frame_ms = req.frameMs;
-    if (req.seed != null) params.seed = req.seed;
-    return this.finishRender(await this.call<RenderResult>('solstice.turnaround', params, req.jobId, onEvent));
-  }
-
-  async expression(req: ExpressionRequest, onEvent?: EventHandler): Promise<RenderResult> {
-    const params: Record<string, unknown> = {
-      sprite_id: req.spriteId,
-      prompt: req.prompt,
-      category: req.category,
-      view: req.view,
-      job_id: req.jobId,
-    };
-    if (req.spritePath) params.sprite_path = req.spritePath;
-    if (req.expressions) params.expressions = req.expressions;
-    if (req.method) params.method = req.method;
-    if (req.headFraction != null) params.head_fraction = req.headFraction;
-    if (req.paletteSnap != null) params.palette_snap = req.paletteSnap;
-    if (req.frameMs != null) params.frame_ms = req.frameMs;
-    if (req.seed != null) params.seed = req.seed;
-    return this.finishRender(await this.call<RenderResult>('solstice.expression', params, req.jobId, onEvent));
   }
 
   private async finishRender<T extends RenderResult>(result: T): Promise<T> {
