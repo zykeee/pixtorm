@@ -115,20 +115,6 @@ export interface AnimateRequest {
   jobId: string;
 }
 
-export interface CopyAnimRequest {
-  spriteId: string;
-  spritePath?: string;
-  prompt: string;
-  category: 'character' | 'item' | 'scene';
-  view: 'front' | 'side' | 'back';
-  action: 'idle' | 'walk' | 'run' | 'slash' | 'thrust' | 'spellcast' | 'shoot' | 'jump' | 'emote' | 'hurt';
-  direction: 'up' | 'left' | 'down' | 'right';
-  paletteLock?: boolean;
-  steps?: number;
-  frameMs?: number;
-  jobId: string;
-}
-
 export interface TurnaroundRequest {
   spriteId: string;
   spritePath?: string;
@@ -171,7 +157,6 @@ export interface EngineClient {
   planPack(req: PackPlanRequest, onEvent?: EventHandler): Promise<PackPlanResponse>;
   generatePack(req: PackGenerateRequest, onEvent?: EventHandler): Promise<PackGenerateResponse>;
   animate(req: AnimateRequest, onEvent?: EventHandler): Promise<RenderResult>;
-  copyAnim(req: CopyAnimRequest, onEvent?: EventHandler): Promise<RenderResult>;
   turnaround(req: TurnaroundRequest, onEvent?: EventHandler): Promise<RenderResult>;
   expression(req: ExpressionRequest, onEvent?: EventHandler): Promise<RenderResult>;
   cancel(jobId: string): Promise<boolean>;

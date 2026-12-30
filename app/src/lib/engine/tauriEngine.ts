@@ -10,7 +10,6 @@ import { countUniqueFrames } from './media';
 import { EngineCancelledError } from './types';
 import type {
   AnimateRequest,
-  CopyAnimRequest,
   EngineClient,
   EventHandler,
   ExpressionRequest,
@@ -113,23 +112,6 @@ export class TauriEngineClient implements EngineClient {
     if (req.seed != null) params.seed = req.seed;
     if (req.batchSize != null) params.batch_size = req.batchSize;
     return this.call<PackGenerateResponse>('pack.generate', params, req.jobId, onEvent);
-  }
-
-  copyAnim(req: CopyAnimRequest, onEvent?: EventHandler): Promise<RenderResult> {
-    const params: Record<string, unknown> = {
-      sprite_id: req.spriteId,
-      prompt: req.prompt,
-      category: req.category,
-      view: req.view,
-      action: req.action,
-      direction: req.direction,
-      palette_lock: req.paletteLock ?? true,
-      steps: req.steps ?? 1,
-      job_id: req.jobId,
-    };
-    if (req.spritePath) params.sprite_path = req.spritePath;
-    if (req.frameMs != null) params.frame_ms = req.frameMs;
-    return this.call<RenderResult>('copyanim.animate', params, req.jobId, onEvent);
   }
 
   async animate(req: AnimateRequest, onEvent?: EventHandler): Promise<RenderResult> {

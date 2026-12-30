@@ -35,7 +35,7 @@ pnpm tauri dev
 
 1. **01 Describe**：对象类型（Character / Item / Scene）、视角（Front / Side / Back）、提示词输入框（默认空，placeholder 示例）；右侧骰子按钮从 50 条内置预设中按当前类型随机填入一条（不调用模型）。`生成` 支持 `⌘/Ctrl + Enter`。
 2. **02 Choose sprite**：生成中显示进度与骨架，完成后显示 8 个候选；列表生成后 Step 1 仍可编辑并重新生成（未选中满意候选时）。
-3. **03 Motion**：角色动作通过 `engine.planMotion` 按角色推导并显示为推荐 chips（有本地 Qwen3 4B MLX 规划模型时用模型，否则规则回退；规划时显示加载占位）；下方提供“或者直接描述一个动作”自由输入，按需规划生成姿势（如“向前扑咬”）。独立的“基础动作”行保留 walk/hop/idle/hurt（全视角）、turnaround（全视角）与 expression（正面/侧面）。物品/场景保持 idle/static（场景关键词匹配时显示 idle）。生成推荐或自定义动作时发送 `motion: 'custom'` + 计划（`pose_plan`）与所选候选 seed。高级选项：帧数、朝向、形态、方式、待机子模式、锁定调色板（默认开启）、表情（hurt）。规划动作保存为 Library 自定义动作并使用规划器名称；`turnaround` 与 `expression` 复用同一预览/接受流程。结果直接内联在第三步展示，不再有独立的第四步：
+3. **03 Motion**：角色提供“或者直接描述一个动作”自由输入，提交时按需通过 `engine.planMotion` 规划生成姿势（如“向前扑咬”；有本地 Qwen3 4B MLX 规划模型时用模型，否则规则回退）。独立的“基础动作”行保留 walk/hop/idle/hurt（全视角）、turnaround（全视角）与 expression（正面/侧面）。物品/场景保持 idle/static（场景关键词匹配时显示 idle）。生成自定义动作时发送 `motion: 'custom'` + 计划（`pose_plan`）与所选候选 seed。自动推荐动作 chips 与 CopyAnim 试点已移除。高级选项：帧数、朝向、形态、方式、待机子模式、锁定调色板（默认开启）、表情（hurt）。规划动作保存为 Library 自定义动作并使用规划器名称；`turnaround` 与 `expression` 复用同一预览/接受流程。结果直接内联在第三步展示，不再有独立的第四步：
    - 预览支持播放/暂停、逐帧、洋葱皮。
    - **接受**：把 `strip.png` / `sheet.json` / `preview.gif` 与源图保存到 Library，并可按“打开 Library”查看。
    - **拒绝**：丢弃当前结果，回到动作选项重试。
@@ -150,7 +150,7 @@ app/src-tauri/icons/                 # 应用图标（icns/ico/png/svg）
 ## 已知限制
 
 - 素材包目前只生成静态精灵（Packs 流程内不生成动作）。素材包规划复用可选的本地 Qwen3 规划模型（M1 Pro 上 14 个素材冷启动约 21 秒），缺失时使用确定性规则；Solstice 默认每次前向批处理 2 个素材（8 行），14×4 在 M1 Pro 上约 27–35 秒，对比串行约 57 秒；Sprite Canvas v3 回退在单次调用内串行；生成/精修运行中无法取消。32×32 下部分素材（特效/地形）可能较抽象。精修保留原有分类/名称/素材包归属；空提示词/视角不会覆盖原值。
-- 角色推荐来自本地动作规划器（`motion.plan`）：可选下载的 Qwen3 4B Instruct MLX 4-bit（约 2.3 GB）或确定性的规则回退；M1 Pro 上规划约 5–15 秒。推荐不会凭空添加角色提示词/自定义描述里没有的装备。自定义动作文本由规划器展开为姿势（规则回退时作为单个姿势）。规划动作通过参考引导的关键姿势渲染（M1 Pro 上约 6–16 秒；效果随精灵 seed 变化）。仅 `expression` 仍为实验性（32×32 全身面部只有 4–6 像素）。旧的固定配方 `run`/`jump`/`emote`/`slash`/`cast`/`shoot`/`block` 仍保留在引擎中以兼容已保存动作，但不再显示在菜单中。
+- 角色自定义动作文本在提交时由本地动作规划器（`motion.plan`）按需展开为姿势：可选下载的 Qwen3 4B Instruct MLX 4-bit（约 2.3 GB）或确定性的规则回退；M1 Pro 上规划约 5–15 秒。自定义描述不会凭空添加提示词/描述里没有的装备。规划动作通过参考引导的关键姿势渲染（M1 Pro 上约 6–16 秒；效果随精灵 seed 变化）。仅 `expression` 仍为实验性（32×32 全身面部只有 4–6 像素）。自动推荐 chips 与 CopyAnim 试点已移除。旧的固定配方 `run`/`jump`/`emote`/`slash`/`cast`/`shoot`/`block` 仍保留在引擎中以兼容已保存动作，但不再显示在菜单中。
 - 桌面端依赖本机 Python 推理环境（默认 `$HOME/ComfyUI/.venv/bin/python`，或 `PIXTORM_SOLSTICE_PYTHON` / `PIXTORM_SPRITE_PYTHON`），尚未打包独立运行时。
 - 模型下载端点自动探测 `huggingface.co` / `hf-mirror.com`，未接 ModelScope；未做 sha256 校验。
 - 旧版本遗留的 rig 动作在 Library 中可能仍可只读预览，不会转成 Solstice 动作。

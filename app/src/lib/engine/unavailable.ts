@@ -7,7 +7,6 @@ import type {
 } from '../types';
 import type {
   AnimateRequest,
-  CopyAnimRequest,
   EngineClient,
   EventHandler,
   ExpressionRequest,
@@ -59,10 +58,6 @@ export class UnavailableEngine implements EngineClient {
   }
 
   animate(_req: AnimateRequest, onEvent?: EventHandler): Promise<RenderResult> {
-    return this.fail(onEvent);
-  }
-
-  copyAnim(_req: CopyAnimRequest, onEvent?: EventHandler): Promise<RenderResult> {
     return this.fail(onEvent);
   }
 

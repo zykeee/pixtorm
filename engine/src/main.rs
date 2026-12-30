@@ -91,16 +91,6 @@ fn planner_model_dir() -> Option<PathBuf> {
     (dir.join("config.json").is_file() && dir.join("model.safetensors").is_file()).then_some(dir)
 }
 
-fn copyanim_model_path() -> PathBuf {
-    if let Ok(raw) = std::env::var("PIXTORM_COPYANIM_MODEL") {
-        let p = raw.trim();
-        if !p.is_empty() {
-            return PathBuf::from(p);
-        }
-    }
-    models_dir().join("copyanim").join("copy-anim-packs-v5").join("best.pt")
-}
-
 fn resolve_sprite(params: &Value) -> Result<PathBuf, (i64, String)> {
     if let Some(p) = params.get("sprite_path").and_then(|v| v.as_str()) {
         return Ok(PathBuf::from(p));
@@ -461,40 +451,6 @@ fn handle(
             }
             Ok(res)
         }
-        "copyanim.animate" => {
-            let sp = resolve_sprite(params)?;
-            if !sp.exists() {
-                return Err((-32000, format!("sprite not found: {}", sp.display())));
-            }
-            let out_dir = params
-                .get("out_dir")
-                .and_then(|v| v.as_str())
-                .map(PathBuf::from)
-                .unwrap_or_else(|| home_dir().join("cache").join("render").join(safe_name(job_id)));
-            let ca_params = json!({
-                "sprite_path": sp.to_string_lossy(),
-                "action": params.get("action").and_then(|v| v.as_str()).unwrap_or("walk"),
-                "direction": params.get("direction").and_then(|v| v.as_str()).unwrap_or("left"),
-                "prompt": params.get("prompt").cloned().unwrap_or(json!("")),
-                "category": params.get("category").cloned().unwrap_or(json!("character")),
-                "view": params.get("view").cloned().unwrap_or(json!("side")),
-                "palette_lock": params.get("palette_lock").and_then(|v| v.as_bool()).unwrap_or(true),
-                "steps": params.get("steps").cloned().unwrap_or(json!(1)),
-                "frame_ms": params.get("frame_ms").cloned().unwrap_or(Value::Null),
-                "out_dir": out_dir.to_string_lossy(),
-                "model_path": copyanim_model_path().to_string_lossy(),
-            });
-            let mut res = sidecars.call(
-                Kind::CopyAnim,
-                "copyanim.animate",
-                ca_params,
-                |notify| emit_sidecar_progress(out, job_id, notify),
-            )?;
-            if let Some(map) = res.as_object_mut() {
-                map.insert("sprite_path".into(), json!(sp.to_string_lossy()));
-            }
-            Ok(res)
-        }
         "motion.plan" => {
             let prompt = params.get("prompt").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
             if prompt.is_empty() {
@@ -582,7 +538,6 @@ fn progress_meta(method: &str) -> Option<(&'static str, &'static str)> {
         "pack.plan" => Some(("Planning pack", "Pack planner")),
         "pack.generate" => Some(("Generating pack", "Static sprites")),
         "solstice.animate" => Some(("Generating motion", "Solstice 62M")),
-        "copyanim.animate" => Some(("Generating motion", "CopyAnim local pilot")),
         "solstice.turnaround" => Some(("Generating views", "Solstice 62M")),
         "solstice.expression" => Some(("Generating expressions", "Solstice 62M")),
         _ => None,

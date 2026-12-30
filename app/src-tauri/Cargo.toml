@@ -1,6 +1,6 @@
 [package]
 name = "pixtorm-desktop"
-version = "0.2.0"
+version = "0.2.1"
 description = "Pixtorm local sprite animation workbench desktop shell"
 authors = ["Pixtorm"]
 license = "MIT"

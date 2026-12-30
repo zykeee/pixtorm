@@ -1,6 +1,6 @@
 [package]
 name = "pixtorm-engine"
-version = "0.2.0"
+version = "0.2.1"
 description = "Pixtorm local stdio engine worker"
 authors = ["Pixtorm"]
 license = "MIT"

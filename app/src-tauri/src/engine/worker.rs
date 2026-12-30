@@ -12,7 +12,7 @@ use base64::Engine as _;
 use serde_json::{json, Value};
 
 use super::protocol::{
-    EngineEvent, METHOD_ANIMATE, METHOD_COPYANIM_ANIMATE, METHOD_EXPRESSION, METHOD_JOB_CANCEL,
+    EngineEvent, METHOD_ANIMATE, METHOD_EXPRESSION, METHOD_JOB_CANCEL,
     METHOD_PACK_GENERATE, METHOD_SPRITE_GENERATE, METHOD_STATUS, METHOD_TURNAROUND,
 };
 use super::{EngineClient, EngineError, EngineStatus, EventSink};
@@ -536,7 +536,7 @@ impl EngineClient for StdioWorkerClient {
         match method {
             METHOD_SPRITE_GENERATE => map_sprite_generate(&params, result),
             METHOD_PACK_GENERATE => map_pack_generate(&params, result),
-            METHOD_ANIMATE | METHOD_TURNAROUND | METHOD_EXPRESSION | METHOD_COPYANIM_ANIMATE => map_animate(&params, &result),
+            METHOD_ANIMATE | METHOD_TURNAROUND | METHOD_EXPRESSION => map_animate(&params, &result),
             _ => Ok(result),
         }
     }

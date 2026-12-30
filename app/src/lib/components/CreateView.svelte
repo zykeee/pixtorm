@@ -64,20 +64,7 @@
   let saving = $state(false);
   let accepted = $state(false);
   let lastAttachNonce = 0;
-  let motionSuggestions = $state<MotionActionPlan[]>([]);
-  let planSource = $state<'llm' | 'rules' | ''>('');
-  let planning = $state(false);
-  let planStage = $state('');
-  let planPercent = $state(0);
-  let planError = $state('');
-  let selectedPlanId = $state<string | null>(null);
   let customMotion = $state('');
-  const COPYANIM_ACTIONS = ['idle', 'walk', 'run', 'slash', 'thrust', 'jump', 'emote'] as const;
-  type CopyAnimAction = (typeof COPYANIM_ACTIONS)[number];
-  let copyAnimAction = $state<CopyAnimAction>('walk');
-  let copyAnimFacing = $state<'left' | 'right'>('left');
-  let planKeyAttempted = '';
-  let planSeq = 0;
 
   let playerFrame = $state(0);
   let playing = $state(true);
@@ -113,16 +100,10 @@
           ? ['static', 'idle']
           : ['static'],
   );
-  const selectedPlan = $derived(motionSuggestions.find((p) => p.id === selectedPlanId) ?? null);
   const usingCustomInput = $derived(customMotion.trim().length > 0);
-  const usingPlan = $derived(!!selectedPlan || usingCustomInput);
+  const usingPlan = $derived(usingCustomInput);
   const hasAdvanced = $derived(
     (motion !== 'static' && motion !== 'turnaround') || usingPlan,
-  );
-  const planKey = $derived(
-    selected && objectType === 'character'
-      ? `${selected.id}|${stripViewSuffix(prompt)}|${view}`
-      : '',
   );
 
   function detectIdleMode(text: string): IdleMode {
@@ -253,7 +234,7 @@
     hurtExpression = '';
     error = ''; cancelled = false; genPercent = 0; percent = 0; stage = ''; genStage = '';
     result = null; accepted = false;
-    resetPlanState();
+    resetCustomMotion();
     const id = obj.spriteId || `library-${obj.id}`;
     candidates = [{
       id,
@@ -288,68 +269,14 @@
   function clearOutputs(): void {
     candidates = []; selectedId = null; result = null; accepted = false; attached = null;
     error = ''; cancelled = false; genPercent = 0; percent = 0; stage = '';
-    resetPlanState();
+    resetCustomMotion();
   }
 
-  function resetPlanState(): void {
-    planSeq += 1;
-    motionSuggestions = [];
-    planSource = '';
-    planning = false;
-    planStage = '';
-    planPercent = 0;
-    planError = '';
-    selectedPlanId = null;
+  function resetCustomMotion(): void {
     customMotion = '';
-    planKeyAttempted = '';
-  }
-
-  function onPlanEvent(ev: EngineEvent): void {
-    if (ev.event === 'job.progress') {
-      planStage = ev.stage ? stageLabel(ev.stage) : '';
-      planPercent = ev.percent;
-    }
-  }
-
-  async function requestPlan(): Promise<void> {
-    const seq = ++planSeq;
-    planning = true; planError = ''; planStage = ''; planPercent = 0; planSource = '';
-    motionSuggestions = [];
-    selectedPlanId = null;
-    try {
-      const res = await engine.planMotion(
-        { prompt: stripViewSuffix(prompt), category: objectType, view, jobId: nextJob('plan') },
-        onPlanEvent,
-      );
-      if (seq !== planSeq) return;
-      motionSuggestions = res.actions ?? [];
-      planSource = res.source;
-    } catch (e) {
-      if (seq !== planSeq) return;
-      planError = errText(e);
-    } finally {
-      if (seq === planSeq) { planning = false; planStage = ''; planPercent = 0; }
-    }
-  }
-
-  $effect(() => {
-    const key = planKey;
-    if (!key || !spriteActive) return;
-    if (planKeyAttempted === key) return;
-    if (result || acting) return;
-    planKeyAttempted = key;
-    void requestPlan();
-  });
-
-  function selectPlan(plan: MotionActionPlan): void {
-    if (acting || !selected || result) return;
-    selectedPlanId = selectedPlanId === plan.id ? null : plan.id;
-    customMotion = '';
-    accepted = false; error = ''; stage = ''; percent = 0;
   }
 
   function onCustomMotionInput(): void {
-    if (selectedPlanId) selectedPlanId = null;
     accepted = false; error = '';
   }
 
@@ -383,9 +310,8 @@
 
   function setMotion(next: MotionType): void {
     if (acting || !selected || result) return;
-    if (motion === next && !selectedPlanId && !customMotion.trim()) return;
+    if (motion === next && !customMotion.trim()) return;
     motion = next;
-    selectedPlanId = null;
     customMotion = '';
     accepted = false; error = ''; stage = ''; percent = 0;
   }
@@ -415,7 +341,7 @@
   async function handleGenerate(): Promise<void> {
     if (step1Locked || !prompt.trim()) return;
     generating = true; error = ''; cancelled = false; candidates = []; selectedId = null; result = null; accepted = false; attached = null;
-    resetPlanState();
+    resetCustomMotion();
     genStage = t('create.stage.loading'); genPercent = 0;
     try {
       candidates = await engine.generateSprites({
@@ -429,7 +355,7 @@
     result = null; accepted = false; error = ''; cancelled = false;
     if (selectedId === c.id) {
       selectedId = null;
-      resetPlanState();
+      resetCustomMotion();
       if (attached) {
         attached = null;
         candidates = [];
@@ -437,7 +363,7 @@
       return;
     }
     attached = null;
-    resetPlanState();
+    resetCustomMotion();
     selectedId = c.id;
   }
 
@@ -491,8 +417,6 @@
           chosenPlan = planned.actions[0] ?? null;
           if (!chosenPlan) throw new Error('Motion planning returned no action');
           stage = t('create.stage.animating'); percent = 12;
-        } else if (selectedPlan) {
-          chosenPlan = selectedPlan;
         }
       }
       let r: RenderResult;
@@ -514,25 +438,6 @@
     } finally { acting = false; stage = ''; }
   }
 
-  async function handleCopyAnim(): Promise<void> {
-    if (acting || !selected || result) return;
-    acting = true; error = ''; cancelled = false; accepted = false;
-    percent = 0; stage = t('create.copyanim.generating');
-    const jobId = nextJob('copyanim');
-    const direction = view === 'front' ? 'down' : view === 'back' ? 'up' : copyAnimFacing;
-    try {
-      const r = await engine.copyAnim({
-        spriteId: selected.id,
-        spritePath: attached ? `${attached.dir}/source.png` : undefined,
-        prompt: captionText(), category: objectType, view,
-        action: copyAnimAction, direction, paletteLock, jobId,
-      }, onActionEvent);
-      percent = 100; result = r; playerFrame = 0; playing = true;
-    } catch (e) {
-      if (e instanceof EngineCancelledError) cancelled = true; else error = errText(e);
-    } finally { acting = false; stage = ''; }
-  }
-
   function resetFlow(): void {
     if (acting || saving) return;
     prompt = '';
@@ -540,7 +445,7 @@
     error = ''; cancelled = false; genPercent = 0; percent = 0; stage = ''; genStage = '';
     advOpen = false; idleModeOverride = 'auto';
     motion = defaultMotion(objectType);
-    resetPlanState();
+    resetCustomMotion();
   }
 
   function resultTitle(r: RenderResult): string {
@@ -788,34 +693,6 @@
         {/if}
         <div class="action-card">
           {#if objectType === 'character'}
-            <div class="suggest-block">
-              <div class="suggest-head">
-                <span>{t('create.suggest.title')}</span>
-                {#if planning}
-                  <span class="suggest-status">{planStage || t('create.suggest.planning')}{#if planPercent > 0} {planPercent}%{/if}</span>
-                {:else if planSource && motionSuggestions.length > 0}
-                  <span class="suggest-status">{planSource === 'llm' ? t('create.suggest.llm') : t('create.suggest.rules')}</span>
-                {/if}
-              </div>
-              {#if planning}
-                <div class="actions" aria-live="polite">
-                  {#each [1, 2, 3, 4] as _}<span class="chip skeleton-chip"></span>{/each}
-                </div>
-              {:else if motionSuggestions.length > 0}
-                <div class="actions">
-                  {#each motionSuggestions as plan (plan.id)}
-                    <button class={`chip${selectedPlan?.id === plan.id ? ' on' : ''}`} onclick={() => selectPlan(plan)} aria-pressed={selectedPlan?.id === plan.id} disabled={acting} title={plan.description}>{plan.label}</button>
-                  {/each}
-                </div>
-              {:else if planError}
-                <p class="plan-error">{planError}</p>
-              {:else}
-                <p class="auto-note">{t('create.suggest.empty')}</p>
-              {/if}
-              {#if selectedPlan && !usingCustomInput}
-                <p class="auto-note">{selectedPlan.description}</p>
-              {/if}
-            </div>
             <div class="custom-motion">
               <label for="custom-motion-input">{t('create.custom.title')}</label>
               <input id="custom-motion-input" type="text" bind:value={customMotion} oninput={onCustomMotionInput} placeholder={t('create.custom.placeholder')} disabled={acting} />
@@ -830,22 +707,6 @@
               {#if !usingPlan && motionNote(motion)}
                 <p class="auto-note">{motionNote(motion)}</p>
               {/if}
-            </div>
-            <div class="copyanim-trial">
-              <span class="base-label">{t('create.copyanim.title')}</span>
-              <div class="actions copyanim-row">
-                <select bind:value={copyAnimAction} disabled={acting} aria-label={t('create.copyanim.action')}>
-                  {#each COPYANIM_ACTIONS as a (a)}<option value={a}>{actionName(a)}</option>{/each}
-                </select>
-                {#if view === 'side'}
-                  <select bind:value={copyAnimFacing} disabled={acting} aria-label={t('create.opt.facing')}>
-                    <option value="left">{t('create.opt.facing.left')}</option>
-                    <option value="right">{t('create.opt.facing.right')}</option>
-                  </select>
-                {/if}
-                <button class="chip" onclick={handleCopyAnim} disabled={acting}>{t('create.copyanim.generate')}</button>
-              </div>
-              <p class="auto-note">{t('create.copyanim.hint')}</p>
             </div>
           {:else}
             <div class="actions">
@@ -1057,32 +918,14 @@
   .skeleton { background: linear-gradient(90deg, var(--panel) 25%, #e8ece6 37%, var(--panel) 63%); background-size: 400% 100%; animation: shimmer 1.2s ease infinite; }
 
   .auto-note { margin: 0; color: var(--muted); font-size: 11.5px; line-height: 1.45; }
-  .suggest-block { display: flex; flex-direction: column; gap: 7px; }
-  .suggest-head { display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--ink); font-weight: 650; }
-  .suggest-status { font-weight: 400; color: var(--muted); font-size: 11px; }
-  .skeleton-chip { width: 68px; height: 30px; border-color: transparent; pointer-events: none; background: linear-gradient(90deg, var(--panel) 25%, var(--panel-2) 50%, var(--panel) 75%); background-size: 200% 100%; animation: shimmer 1.2s infinite linear; }
   @keyframes shimmer { to { background-position: -200% 0; } }
-  .plan-error { margin: 0; color: #b4523a; font-size: 11.5px; }
   .custom-motion { display: flex; flex-direction: column; gap: 5px; padding-top: 2px; }
   .custom-motion label, .base-label { font-size: 11.5px; color: var(--muted); }
   .custom-motion input { height: 34px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); padding: 0 10px; font: inherit; font-size: 12px; color: var(--ink); outline: none; }
   .custom-motion input:focus { border-color: var(--line-strong); box-shadow: var(--shadow); }
   .custom-motion input::placeholder { color: var(--muted); opacity: 0.8; }
   .base-motions { display: flex; flex-direction: column; gap: 7px; border-top: 1px solid var(--line); padding-top: 10px; }
-  .copyanim-trial { display: flex; flex-direction: column; gap: 6px; border-top: 1px dashed var(--line); padding-top: 10px; }
-  .copyanim-row { align-items: center; }
-  .copyanim-row select { height: 30px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); padding: 0 8px; font: inherit; font-size: 11.5px; color: var(--ink); }
-  .copyanim-row .chip { height: 30px; }
   .adv-toggle { align-self: center; }
-  .action-card {
-    background: var(--surface);
-    border: 1px solid var(--line);
-    border-radius: 14px;
-    padding: 12px;
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-  }
   .actions { display: flex; flex-wrap: wrap; gap: 6px; }
   .chip {
     border: 0;

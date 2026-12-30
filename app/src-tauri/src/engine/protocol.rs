@@ -118,7 +118,6 @@ pub const METHOD_ANIMATE: &str = "solstice.animate";
 pub const METHOD_TURNAROUND: &str = "solstice.turnaround";
 pub const METHOD_EXPRESSION: &str = "solstice.expression";
 pub const METHOD_MOTION_PLAN: &str = "motion.plan";
-pub const METHOD_COPYANIM_ANIMATE: &str = "copyanim.animate";
 pub const METHOD_JOB_CANCEL: &str = "job.cancel";
 
 #[cfg(test)]
